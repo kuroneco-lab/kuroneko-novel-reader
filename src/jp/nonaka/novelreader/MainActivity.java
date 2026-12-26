@@ -39,8 +39,9 @@ public class MainActivity extends Activity {
     private TextView status;
     private ListView listView;
     private ListView resultView;
-    private ArrayAdapter<String> resultAdapter;
+    private WorkAdapter resultAdapter;
     private int selectedResult = -1;
+    private final List<Work> resultWorks = new ArrayList<>();
     private File lastDownloaded;
     private Button readBtn;
     private ScrollView importScroll;
@@ -50,7 +51,7 @@ public class MainActivity extends Activity {
     private ArrayAdapter<String> adapter;
     private volatile boolean running = false;
     private android.os.PowerManager.WakeLock wakeLock;
-    private View topScreen, importScreen, libraryScreen, currentScreen;
+    private View topScreen, importScreen, libraryScreen, recommendScreen, currentScreen;
     private android.widget.FrameLayout screenContainer;
     private Button[] bottomBtns;
     private LinearLayout categoryBar;
@@ -69,6 +70,79 @@ public class MainActivity extends Activity {
     private static final String[] STATUS_LABELS = {"状態：指定なし", "状態：完結のみ", "状態：連載中のみ"};
     private static final String[] STATUS_NAROU = {"", "er", "r"};
     private static final String[] STATUS_KAKU = {"", "completed", "running"};
+    // ---- v4.0: おすすめ・履歴・AI ----
+    private int recStatusIdx = 0;
+    private volatile boolean recRunning = false;
+    private WorkAdapter recAdapter;
+    private final List<Work> recWorks = new ArrayList<>();
+    private TextView recInfo, recProfileView, aiProfileView, recStatus;
+    private LinearLayout tagBox;
+    private EditText aiKeyInput;
+    private Button aiProviderBtn;
+    private int aiProvider = 0;
+    private static final String[] AI_PROVIDERS = {"Gemini", "OpenAI", "Claude"};
+    private ScrollView recScroll;
+
+    static class Work {
+        String title = "", author = "", site = "", url = "", key = "";
+        String tags = "", genre = "", story = "";
+        int episodes = 0, score = 0, aiScore = -1;
+        String reason = "";
+    }
+
+    /** 検索・おすすめ結果の行（タイトル＋★＋既読ボタン） */
+    class WorkAdapter extends android.widget.BaseAdapter {
+        final List<Work> items; final boolean searchList;
+        WorkAdapter(List<Work> items, boolean searchList) { this.items = items; this.searchList = searchList; }
+        public int getCount() { return items.size(); }
+        public Object getItem(int p) { return items.get(p); }
+        public long getItemId(int p) { return p; }
+        public View getView(int pos, View convert, android.view.ViewGroup parent) {
+            final Work w = items.get(pos);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setBackgroundColor(searchList && pos == selectedResult ? 0xFFBBBBBB : 0xFFFFFFFF);
+            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            TextView tv = new TextView(MainActivity.this);
+            StringBuilder t = new StringBuilder(w.title);
+            StringBuilder a = new StringBuilder();
+            if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
+            if (!w.site.isEmpty()) a.append(w.site).append(" ・ ");
+            if (w.episodes > 0) a.append("全").append(w.episodes).append("話");
+            if (a.length() > 0) t.append("\n").append(a);
+            if (!w.reason.isEmpty()) t.append("\nおすすめ理由: ").append(w.reason);
+            tv.setText(t.toString());
+            tv.setTextColor(0xFF000000); tv.setTextSize(15);
+            if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            tv.setOnClickListener(v -> {
+                if (searchList) selectSearchResult(items.indexOf(w));
+                else selectRecResult(w);
+            });
+            row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+            Button fav = smallRowButton("★");
+            fav.setOnClickListener(v -> onWorkAction(w, true, this));
+            row.addView(fav);
+            Button read = smallRowButton("既読");
+            read.setOnClickListener(v -> onWorkAction(w, false, this));
+            row.addView(read);
+            return row;
+        }
+    }
+
+    private Button smallRowButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        b.setAllCaps(false);
+        b.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+        b.setTextColor(0xFF000000);
+        b.setMinWidth(dp(52)); b.setMinHeight(dp(52));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.leftMargin = dp(4);
+        b.setLayoutParams(p);
+        return b;
+    }
 
     // ---- 電子ペーパー（モノクロ）向けUI部品 ----
     private android.graphics.drawable.GradientDrawable box(int fill, int stroke, int strokeDp) {
@@ -168,6 +242,7 @@ public class MainActivity extends Activity {
         loadCategories();
         topScreen = buildTopScreen();
         importScreen = buildImportScreen();
+        recommendScreen = buildRecommendScreen();
         libraryScreen = buildLibraryScreen();
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         frame.setBackgroundColor(0xFFFFFFFF);
@@ -184,14 +259,15 @@ public class MainActivity extends Activity {
         screenContainer.removeAllViews();
         screenContainer.addView(v, new android.widget.FrameLayout.LayoutParams(-1, -1));
         if (bottomBtns != null) {
-            View[] screens = {topScreen, importScreen, libraryScreen};
-            for (int i = 0; i < 3; i++) {
+            View[] screens = {topScreen, importScreen, recommendScreen, libraryScreen};
+            for (int i = 0; i < 4; i++) {
                 boolean sel = screens[i] == v;
                 bottomBtns[i].setBackgroundColor(sel ? 0xFFFFFFFF : 0xFF000000);
                 bottomBtns[i].setTextColor(sel ? 0xFF000000 : 0xFFFFFFFF);
             }
         }
         if (v == libraryScreen) refreshList();
+        if (v == recommendScreen) onShowRecommend();
     }
 
     private android.widget.FrameLayout.LayoutParams bottomMenuParams() {
@@ -206,17 +282,18 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(0xFF000000);
         bar.setPadding(dp(4), dp(4), dp(4), dp(4));
-        String[] labels = {"トップ", "小説取り込み", "書庫"};
-        bottomBtns = new Button[3];
-        for (int i = 0; i < 3; i++) {
+        String[] labels = {"トップ", "取り込み", "おすすめ", "書庫"};
+        bottomBtns = new Button[4];
+        for (int i = 0; i < 4; i++) {
             Button btn = new Button(this);
             btn.setText(labels[i]);
-            btn.setTextSize(17);
+            btn.setTextSize(15);
             btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             btn.setAllCaps(false);
             final int idx = i;
             btn.setOnClickListener(v -> showScreen(
-                idx == 0 ? topScreen : idx == 1 ? importScreen : libraryScreen));
+                idx == 0 ? topScreen : idx == 1 ? importScreen
+                : idx == 2 ? recommendScreen : libraryScreen));
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -1, 1);
             lp2.leftMargin = dp(2); lp2.rightMargin = dp(2);
             bar.addView(btn, lp2);
@@ -295,6 +372,10 @@ public class MainActivity extends Activity {
         Button importBtn = menuButton("小説取り込み", "検索してダウンロード");
         importBtn.setOnClickListener(v -> showScreen(importScreen));
         root.addView(importBtn);
+
+        Button recBtn = menuButton("おすすめ", "好みを学習して探す");
+        recBtn.setOnClickListener(v -> showScreen(recommendScreen));
+        root.addView(recBtn);
 
         Button libraryBtn = menuButton("書庫", "保存済みEPUBを読む");
         libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
@@ -385,30 +466,11 @@ public class MainActivity extends Activity {
         genreBtn.setLayoutParams(lp(0, 4));
         root.addView(genreBtn);
 
-        root.addView(label("検索結果（タップで作品URLに入ります）"));
+        root.addView(label("検索結果（タップで選択／★＝お気に入り登録／既読＝読んだ）"));
         resultView = new ListView(this);
-        resultAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<>()) {
-            @Override public View getView(int pos, View convert, android.view.ViewGroup parent) {
-                TextView tv = (TextView) super.getView(pos, convert, parent);
-                tv.setTextColor(0xFF000000);
-                tv.setTextSize(16);
-                tv.setBackgroundColor(pos == selectedResult ? 0xFFBBBBBB : 0xFFFFFFFF);
-                tv.setTypeface(null, pos == selectedResult
-                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
-                return tv;
-            }
-        };
+        resultAdapter = new WorkAdapter(resultWorks, true);
         resultView.setAdapter(resultAdapter);
         styleList(resultView);
-        resultView.setOnItemClickListener((p, v, pos, id) -> {
-            selectedResult = pos;
-            resultAdapter.notifyDataSetChanged();
-            urlInput.setText(resultUrls.get(pos));
-            if (importScroll != null)
-                importScroll.post(() -> importScroll.smoothScrollBy(0, dp(260)));
-            setStatus("選択: " + resultTitles.get(pos) + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
-        });
         resultView.setOnTouchListener((v, ev) -> {
             v.getParent().requestDisallowInterceptTouchEvent(true);
             return false;
@@ -477,6 +539,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < arr.length(); i++) categories.add(arr.getString(i));
         } catch (Exception ignored) {}
         if (categories.isEmpty()) { categories.add("新着"); categories.add("既読"); }
+        if (!categories.contains("お気に入り")) { categories.add("お気に入り"); saveCategories(); }
         if (!categories.contains(selectedCategory)) selectedCategory = categories.get(0);
     }
 
@@ -750,6 +813,9 @@ public class MainActivity extends Activity {
             o.put("site", novel.site);
             o.put("url", novel.sourceUrl);
             o.put("episodes", novel.episodes.size());
+            o.put("tags", novel.tags);
+            o.put("genre", novel.genre);
+            o.put("story", novel.story);
             o.put("chars", chars);
             o.put("savedAt", System.currentTimeMillis());
             File meta = new File(epub.getParentFile(), epub.getName() + ".json");
@@ -824,6 +890,14 @@ public class MainActivity extends Activity {
                 }
                 if (oldCategory != null) setCategory(out, oldCategory);
                 writeMeta(novel, out);
+                try {
+                    Work hw = new Work();
+                    hw.title = novel.title; hw.author = novel.author; hw.site = novel.site;
+                    hw.url = novel.sourceUrl; hw.key = workKey(novel.sourceUrl);
+                    hw.tags = novel.tags; hw.genre = novel.genre; hw.story = novel.story;
+                    hw.episodes = novel.episodes.size();
+                    addHistory(hw, "お気に入り".equals(categoryOf(out)), "epub");
+                } catch (Exception ignored) {}
                 String verify = verifyEpub(out, novel.episodes.size());
                 lastDownloaded = out;
                 setStatus("完了: " + novel.title + "（" + novel.episodes.size() + "話）"
@@ -856,22 +930,47 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void selectSearchResult(int pos) {
+        if (pos < 0 || pos >= resultWorks.size()) return;
+        selectedResult = pos;
+        resultAdapter.notifyDataSetChanged();
+        Work w = resultWorks.get(pos);
+        urlInput.setText(w.url);
+        if (importScroll != null)
+            importScroll.post(() -> importScroll.smoothScrollBy(0, dp(260)));
+        setStatus("選択: " + w.title + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
+    }
+
+    private void selectRecResult(Work w) {
+        urlInput.setText(w.url);
+        showScreen(importScreen);
+        setStatus("選択: " + w.title + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
+        Toast.makeText(this, "取り込み画面にURLを入れました", Toast.LENGTH_SHORT).show();
+    }
+
     private void startSearch(boolean narou) {
         String kw = searchInput.getText().toString().trim();
         if (kw.isEmpty()) { Toast.makeText(this, "キーワードを入力してください", Toast.LENGTH_SHORT).show(); return; }
         setStatus((narou ? "なろう" : "カクヨム") + "で検索中…");
         new Thread(() -> {
             try {
-                List<String[]> results = narou ? searchNarou(kw) : searchKakuyomu(kw);
+                List<Work> results = narou ? searchNarou(kw, orderIdx, genreIdx, statusIdx)
+                                           : searchKakuyomu(kw, orderIdx, genreIdx, statusIdx);
+                java.util.Set<String> hist = knownKeys();
+                List<Work> filtered = new ArrayList<>();
+                int skipped = 0;
+                for (Work w : results) {
+                    if (hist.contains(w.key)) skipped++;
+                    else filtered.add(w);
+                }
+                final int sk = skipped;
                 runOnUiThread(() -> {
-                    resultUrls.clear(); resultTitles.clear(); resultAdapter.clear(); selectedResult = -1;
-                    for (String[] r : results) {
-                        resultTitles.add(r[0]); resultUrls.add(r[1]);
-                        resultAdapter.add(r[0]);
-                    }
+                    resultWorks.clear(); resultWorks.addAll(filtered);
+                    selectedResult = -1;
                     resultAdapter.notifyDataSetChanged();
-                    setStatus(results.isEmpty() ? "見つかりませんでした" :
-                        results.size() + "件見つかりました。作品をタップしてください");
+                    setStatus(filtered.isEmpty() ? "見つかりませんでした（履歴にある作品は除いています）" :
+                        filtered.size() + "件見つかりました" + (sk > 0 ? "（履歴にある" + sk + "件を除きました）" : "")
+                        + "。作品をタップしてください");
                 });
             } catch (Exception e) {
                 setStatus("検索失敗: " + e.getMessage());
@@ -879,38 +978,62 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** なろう公式APIで検索（評価順、上位20件）。戻り値: [表示名, 作品URL] のリスト */
-    private List<String[]> searchNarou(String kw) throws Exception {
+    /** なろう公式APIで検索。戻り値: Work のリスト（タグ・あらすじ付き） */
+    private List<Work> searchNarou(String kw, int oi, int gi, int si) throws Exception {
         String q = java.net.URLEncoder.encode(kw, "UTF-8");
-        StringBuilder u = new StringBuilder("https://api.syosetu.com/novelapi/api/?out=json&lim=20&of=t-n-w-ga&word=").append(q);
-        if (!ORDER_NAROU[orderIdx].isEmpty()) u.append("&order=").append(ORDER_NAROU[orderIdx]);
-        if (!GENRE_NAROU[genreIdx].isEmpty()) u.append("&").append(GENRE_NAROU[genreIdx]);
-        if (!STATUS_NAROU[statusIdx].isEmpty()) u.append("&type=").append(STATUS_NAROU[statusIdx]);
+        StringBuilder u = new StringBuilder("https://api.syosetu.com/novelapi/api/?out=json&lim=30&of=t-n-w-s-k-g-ga&word=").append(q);
+        if (!ORDER_NAROU[oi].isEmpty()) u.append("&order=").append(ORDER_NAROU[oi]);
+        if (!GENRE_NAROU[gi].isEmpty()) u.append("&").append(GENRE_NAROU[gi]);
+        if (!STATUS_NAROU[si].isEmpty()) u.append("&type=").append(STATUS_NAROU[si]);
         String json = fetch(u.toString());
-        List<String[]> out = new ArrayList<>();
+        List<Work> out = new ArrayList<>();
         org.json.JSONArray arr = new org.json.JSONArray(json);
-        for (int i = 1; i < arr.length(); i++) { // 先頭は件数情報
+        for (int i = 1; i < arr.length(); i++) {
             org.json.JSONObject o = arr.getJSONObject(i);
-            String t = o.optString("title", "無題");
+            Work w = new Work();
+            w.title = o.optString("title", "無題");
             String ncode = o.optString("ncode", "").toLowerCase();
-            String w = o.optString("writer", "");
-            int all = o.optInt("general_all_no", 0);
+            w.author = o.optString("writer", "");
+            w.site = "なろう";
+            w.url = "https://ncode.syosetu.com/" + ncode + "/";
+            w.key = "narou:" + ncode;
+            w.story = o.optString("story", "");
+            w.tags = o.optString("keyword", "");
+            w.genre = narouGenreName(o.optInt("genre", 0));
+            w.episodes = o.optInt("general_all_no", 0);
             if (ncode.isEmpty()) continue;
-            out.add(new String[]{t + "\n" + w + "（全" + all + "話）",
-                "https://ncode.syosetu.com/" + ncode + "/"});
+            out.add(w);
         }
         return out;
     }
 
-    /** カクヨム検索ページを解析（公式APIなし）。戻り値: [表示名, 作品URL] のリスト */
-    private List<String[]> searchKakuyomu(String kw) throws Exception {
+    private String narouGenreName(int g) {
+        switch (g) {
+            case 101: return "異世界（恋愛）"; case 102: return "現実世界（恋愛）";
+            case 201: return "ハイファンタジー"; case 202: return "ローファンタジー";
+            case 301: return "純文学"; case 302: return "ヒューマンドラマ";
+            case 303: return "歴史"; case 304: return "推理"; case 305: return "ホラー";
+            case 306: return "アクション"; case 307: return "コメディー";
+            case 401: return "VRゲーム"; case 402: return "宇宙";
+            case 403: return "空想科学"; case 404: return "パニック";
+            default:
+                if (g >= 100 && g < 200) return "恋愛";
+                if (g >= 200 && g < 300) return "ファンタジー";
+                if (g >= 300 && g < 400) return "文芸";
+                if (g >= 400 && g < 500) return "SF";
+                return "";
+        }
+    }
+
+    /** カクヨム検索ページを解析。戻り値: Work のリスト */
+    private List<Work> searchKakuyomu(String kw, int oi, int gi, int si) throws Exception {
         String q = java.net.URLEncoder.encode(kw, "UTF-8");
         StringBuilder u = new StringBuilder("https://kakuyomu.jp/search?q=").append(q);
-        if (!ORDER_KAKU[orderIdx].isEmpty()) u.append("&order=").append(ORDER_KAKU[orderIdx]);
-        if (!GENRE_KAKU[genreIdx].isEmpty()) u.append("&genre_name=").append(GENRE_KAKU[genreIdx]);
-        if (!STATUS_KAKU[statusIdx].isEmpty()) u.append("&serial_status=").append(STATUS_KAKU[statusIdx]);
+        if (!ORDER_KAKU[oi].isEmpty()) u.append("&order=").append(ORDER_KAKU[oi]);
+        if (!GENRE_KAKU[gi].isEmpty()) u.append("&genre_name=").append(GENRE_KAKU[gi]);
+        if (!STATUS_KAKU[si].isEmpty()) u.append("&serial_status=").append(STATUS_KAKU[si]);
         String page = fetch(u.toString());
-        List<String[]> out = new ArrayList<>();
+        List<Work> out = new ArrayList<>();
         LinkedHashSet<String> seen = new LinkedHashSet<>();
         Matcher m = Pattern.compile(
             "href=\"/works/(\\d+)\" class=\"[^\"]*hoverblue[^\"]*\">([^<]+)</a>").matcher(page);
@@ -918,7 +1041,11 @@ public class MainActivity extends Activity {
             String id = m.group(1);
             String t = unescape(m.group(2)).trim();
             if (t.isEmpty() || !seen.add(id)) continue;
-            out.add(new String[]{t, "https://kakuyomu.jp/works/" + id});
+            Work w = new Work();
+            w.title = t; w.site = "カクヨム";
+            w.url = "https://kakuyomu.jp/works/" + id;
+            w.key = "kakuyomu:" + id;
+            out.add(w);
         }
         return out;
     }
@@ -929,7 +1056,7 @@ public class MainActivity extends Activity {
     }
 
     static class Episode { String title; String html; File tmp; long chars; }
-    static class Novel { String title = "無題"; String author = ""; String site = ""; String sourceUrl = ""; List<Episode> episodes = new ArrayList<>(); }
+    static class Novel { String title = "無題"; String author = ""; String site = ""; String sourceUrl = ""; String tags = ""; String genre = ""; String story = ""; List<Episode> episodes = new ArrayList<>(); }
 
     private File tmpDir;
     private void offload(Episode ep) throws Exception {
@@ -964,6 +1091,16 @@ public class MainActivity extends Activity {
         novel.site = "なろう";
         novel.sourceUrl = host + "/" + ncode + "/";
         novel.title = firstGroup(index, "<title>([^<]+)</title>", "無題").trim();
+        try {
+            String mj = fetch("https://api.syosetu.com/novelapi/api/?out=json&of=t-w-s-k-g&ncode=" + ncode);
+            org.json.JSONArray ma = new org.json.JSONArray(mj);
+            if (ma.length() > 1) {
+                org.json.JSONObject mo = ma.getJSONObject(1);
+                novel.story = mo.optString("story", "");
+                novel.tags = mo.optString("keyword", "");
+                novel.genre = narouGenreName(mo.optInt("genre", 0));
+            }
+        } catch (Exception ignored) {}
         novel.author = stripTags(firstGroup(index, "作者：<a[^>]*>([^<]+)</a>", "")).trim();
         if (novel.author.isEmpty())
             novel.author = stripTags(firstGroup(index, "href=\"/mypage/\\d+/\"[^>]*>([^<]+)</a>", "")).trim();
@@ -1032,6 +1169,7 @@ public class MainActivity extends Activity {
                 novel.author = new org.json.JSONObject("{\"n\":\"" + name + "\"}").optString("n", name);
             } catch (Exception e) { novel.author = name; }
         }
+        fillKakuyomuMeta(novel, index, workId);
         String og = firstGroup(index, "property=\"og:title\" content=\"([^\"]+)\"", "無題");
         novel.title = og.replaceAll("\\s*-\\s*カクヨム$", "").replaceAll("（[^）]*）$", "").trim();
         LinkedHashSet<String> links = new LinkedHashSet<>();
@@ -1126,6 +1264,854 @@ public class MainActivity extends Activity {
     private String esc(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
+
+    // ================= v4.0 おすすめ・履歴・AI =================
+
+    private String workKey(String url) {
+        if (url == null) return "";
+        Matcher m = Pattern.compile("syosetu\\.com/(n[0-9a-z]+)", Pattern.CASE_INSENSITIVE).matcher(url);
+        if (m.find()) return "narou:" + m.group(1).toLowerCase();
+        m = Pattern.compile("kakuyomu\\.jp/works/(\\d+)").matcher(url);
+        if (m.find()) return "kakuyomu:" + m.group(1);
+        return url;
+    }
+
+    // ---- 読書履歴（SharedPreferencesにJSON配列で保存） ----
+    private org.json.JSONArray loadHistory() {
+        try { return new org.json.JSONArray(prefs().getString("history", "[]")); }
+        catch (Exception e) { return new org.json.JSONArray(); }
+    }
+
+    private void saveHistory(org.json.JSONArray h) {
+        prefs().edit().putString("history", h.toString()).apply();
+    }
+
+    private java.util.Set<String> knownKeys() {
+        java.util.Set<String> out = historyKeys();
+        for (org.json.JSONObject o : libraryMetas()) {
+            String k = workKey(o.optString("url"));
+            if (!k.isEmpty()) out.add(k);
+        }
+        return out;
+    }
+
+    private java.util.Set<String> historyKeys() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) out.add(h.getJSONObject(i).optString("key"));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void addHistory(Work w, boolean fav, String source) {
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optString("key").equals(w.key)) {
+                    if (fav) o.put("fav", true);
+                    if (o.optString("tags").isEmpty() && !w.tags.isEmpty()) o.put("tags", w.tags);
+                    if (o.optString("story").isEmpty() && !w.story.isEmpty()) o.put("story", w.story);
+                    if (o.optString("genre").isEmpty() && !w.genre.isEmpty()) o.put("genre", w.genre);
+                    if (o.optString("author").isEmpty() && !w.author.isEmpty()) o.put("author", w.author);
+                    o.put("date", System.currentTimeMillis());
+                    saveHistory(h);
+                    return;
+                }
+            }
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("key", w.key); o.put("title", w.title); o.put("author", w.author);
+            o.put("site", w.site); o.put("url", w.url); o.put("tags", w.tags);
+            o.put("genre", w.genre); o.put("story", w.story);
+            o.put("episodes", w.episodes); o.put("fav", fav);
+            o.put("source", source); o.put("date", System.currentTimeMillis());
+            h.put(o);
+            saveHistory(h);
+        } catch (Exception ignored) {}
+    }
+
+    private void removeHistory(String key) {
+        try {
+            org.json.JSONArray h = loadHistory();
+            org.json.JSONArray nh = new org.json.JSONArray();
+            for (int i = 0; i < h.length(); i++)
+                if (!h.getJSONObject(i).optString("key").equals(key)) nh.put(h.getJSONObject(i));
+            saveHistory(nh);
+        } catch (Exception ignored) {}
+    }
+
+    /** ★／既読ボタン: 履歴に登録してリストから外す。カクヨムはメタを後追い取得 */
+    private void onWorkAction(final Work w, final boolean fav, final WorkAdapter ad) {
+        addHistory(w, fav, "search");
+        ad.items.remove(w);
+        ad.notifyDataSetChanged();
+        Toast.makeText(this, fav ? "★お気に入りに登録しました" : "既読に登録しました", Toast.LENGTH_SHORT).show();
+        if (w.tags.isEmpty() && w.site.equals("カクヨム")) {
+            new Thread(() -> {
+                try {
+                    Work m = fetchWorkMeta(w.url);
+                    if (m != null) { w.tags = m.tags; w.genre = m.genre; w.story = m.story; w.author = m.author; addHistory(w, fav, "search"); }
+                } catch (Exception ignored) {}
+            }).start();
+        }
+    }
+
+    /** 作品URLからメタ情報（タグ・ジャンル・あらすじ・作者）を取得 */
+    private Work fetchWorkMeta(String url) throws Exception {
+        Work w = new Work();
+        w.url = url; w.key = workKey(url);
+        if (url.contains("syosetu.com")) {
+            Matcher m = Pattern.compile("syosetu\\.com/(n[0-9a-z]+)", Pattern.CASE_INSENSITIVE).matcher(url);
+            if (!m.find()) return null;
+            String ncode = m.group(1).toLowerCase();
+            String json = fetch("https://api.syosetu.com/novelapi/api/?out=json&of=t-w-s-k-g-ga&ncode=" + ncode);
+            org.json.JSONArray arr = new org.json.JSONArray(json);
+            if (arr.length() < 2) return null;
+            org.json.JSONObject o = arr.getJSONObject(1);
+            w.title = o.optString("title", ""); w.author = o.optString("writer", "");
+            w.site = "なろう"; w.story = o.optString("story", "");
+            w.tags = o.optString("keyword", ""); w.genre = narouGenreName(o.optInt("genre", 0));
+            w.episodes = o.optInt("general_all_no", 0);
+            return w;
+        }
+        if (url.contains("kakuyomu.jp")) {
+            Matcher m = Pattern.compile("kakuyomu\\.jp/works/(\\d+)").matcher(url);
+            if (!m.find()) return null;
+            String page = fetch("https://kakuyomu.jp/works/" + m.group(1));
+            w.site = "カクヨム";
+            String og = firstGroup(page, "property=\"og:title\" content=\"([^\"]+)\"", "");
+            w.title = og.replaceAll("\\s*-\\s*カクヨム$", "").trim();
+            fillKakuyomuMeta(w, page, m.group(1));
+            try {
+                String aid = firstGroup(page, "\"author\":\\{\"__ref\":\"UserAccount:(\\d+)\"", "");
+                if (!aid.isEmpty()) {
+                    String name = firstGroup(page, "\"UserAccount:" + aid + "\":\\{[^}]*\"name\":\"([^\"]+)\"", "");
+                    w.author = new org.json.JSONObject("{\"n\":\"" + name + "\"}").optString("n", name);
+                }
+            } catch (Exception ignored) {}
+            return w;
+        }
+        return null;
+    }
+
+    /** カクヨム作品ページからあらすじ・タグ・ジャンルを拾う（取れる範囲で） */
+    private void fillKakuyomuMeta(Object target, String page, String workId) {
+        String story = "", tags = "", genre = "";
+        String ogd = firstGroup(page, "property=\"og:description\" content=\"([^\"]+)\"", "");
+        if (!ogd.isEmpty()) story = unescape(ogd);
+        String intro = firstGroup(page, "\"introduction\":\"((?:[^\"\\\\]|\\\\.)*)\"", "");
+        if (!intro.isEmpty()) {
+            try { story = new org.json.JSONObject("{\"s\":\"" + intro + "\"}").optString("s", story); }
+            catch (Exception ignored) {}
+        }
+        java.util.LinkedHashSet<String> tagSet = new java.util.LinkedHashSet<>();
+        Matcher tm = Pattern.compile("\"tags?\":\\[([^\\]]*)\\]").matcher(page);
+        if (tm.find()) {
+            Matcher q = Pattern.compile("\"([^\"]+)\"").matcher(tm.group(1));
+            while (q.find()) tagSet.add(q.group(1));
+        }
+        Matcher gm = Pattern.compile("\"genre\":\"([a-z_]+)\"").matcher(page);
+        if (gm.find()) {
+            String g = gm.group(1);
+            java.util.Map<String, String> map = new java.util.HashMap<>();
+            map.put("fantasy", "ファンタジー"); map.put("romance", "恋愛"); map.put("sf", "SF");
+            map.put("drama", "文芸・ドラマ"); map.put("action", "アクション");
+            map.put("horror", "ホラー"); map.put("mystery", "ミステリー");
+            map.put("comedy", "コメディー"); map.put("history", "歴史");
+            genre = map.getOrDefault(g, g);
+        }
+        StringBuilder tb = new StringBuilder();
+        for (String t : tagSet) { if (tb.length() > 0) tb.append(' '); tb.append(t); }
+        tags = tb.toString();
+        if (target instanceof Novel) {
+            Novel n = (Novel) target; n.story = story; n.tags = tags; n.genre = genre;
+        } else if (target instanceof Work) {
+            Work w = (Work) target; w.story = story; w.tags = tags; w.genre = genre;
+        }
+    }
+
+    // ---- 好みプロファイル ----
+    static class Profile {
+        java.util.Map<String, Integer> tagW = new java.util.HashMap<>();
+        java.util.Map<String, Integer> genreW = new java.util.HashMap<>();
+        java.util.Set<String> favAuthors = new java.util.HashSet<>();
+        int favCount = 0, readCount = 0;
+        List<String> topTags = new ArrayList<>();
+    }
+
+    private java.util.Set<String> excludedTags() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs().getString("excludedTags", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void addProfileWork(Profile p, String tags, String genre, String author, boolean fav) {
+        int wgt = fav ? 3 : 1;
+        if (fav) { p.favCount++; if (!author.isEmpty()) p.favAuthors.add(author); }
+        else p.readCount++;
+        for (String t : tags.trim().split("[\\s　]+")) {
+            if (t.isEmpty()) continue;
+            p.tagW.put(t, p.tagW.getOrDefault(t, 0) + wgt);
+        }
+        if (!genre.isEmpty()) p.genreW.put(genre, p.genreW.getOrDefault(genre, 0) + wgt);
+    }
+
+    /** 書庫のメタデータ（sidecar）を集める: [key, JSONObject] */
+    private List<org.json.JSONObject> libraryMetas() {
+        List<org.json.JSONObject> out = new ArrayList<>();
+        File[] fs = bookDir().listFiles((d, n) -> n.toLowerCase().endsWith(".epub"));
+        if (fs == null) return out;
+        for (File f : fs) {
+            File meta = new File(f.getParentFile(), f.getName() + ".json");
+            try {
+                if (!meta.exists()) continue;
+                String json = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8);
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                o.put("_file", f.getName());
+                o.put("_category", categoryOf(f));
+                out.add(o);
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    private Profile buildProfile() {
+        Profile p = new Profile();
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                addProfileWork(p, o.optString("tags"), o.optString("genre"),
+                    o.optString("author"), o.optBoolean("fav", false));
+            }
+        } catch (Exception ignored) {}
+        for (org.json.JSONObject o : libraryMetas()) {
+            // 履歴と二重に数えないよう、履歴に無い作品だけ書庫から補う
+            String key = workKey(o.optString("url"));
+            boolean inHist = false;
+            try {
+                org.json.JSONArray h = loadHistory();
+                for (int i = 0; i < h.length(); i++)
+                    if (h.getJSONObject(i).optString("key").equals(key)) { inHist = true; break; }
+            } catch (Exception ignored) {}
+            if (inHist) continue;
+            addProfileWork(p, o.optString("tags"), o.optString("genre"),
+                o.optString("author"), "お気に入り".equals(o.optString("_category")));
+        }
+        for (String t : excludedTags()) p.tagW.remove(t);
+        // AIキーワードを重み付きで加える
+        for (String kw : aiKeywords()) p.tagW.put(kw, p.tagW.getOrDefault(kw, 0) + 2);
+        List<java.util.Map.Entry<String, Integer>> es = new ArrayList<>(p.tagW.entrySet());
+        es.sort((a, b) -> b.getValue() - a.getValue());
+        for (java.util.Map.Entry<String, Integer> e : es) p.topTags.add(e.getKey());
+        return p;
+    }
+
+    private List<String> aiKeywords() {
+        List<String> out = new ArrayList<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs().getString("aiKeywords", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    // ---- おすすめ画面 ----
+    private View buildRecommendScreen() {
+        LinearLayout root = screenRoot();
+        root.addView(section("おすすめ（好みを学習して探す）"));
+        recInfo = new TextView(this);
+        recInfo.setTextSize(15); recInfo.setTextColor(0xFF000000);
+        root.addView(recInfo);
+        root.addView(label("あなたの好みタグ（タップで学習から外す）"));
+        tagBox = new LinearLayout(this);
+        tagBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(tagBox);
+        recProfileView = new TextView(this);
+        recProfileView.setTextSize(14); recProfileView.setTextColor(0xFF222222);
+        recProfileView.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        recProfileView.setPadding(dp(10), dp(8), dp(10), dp(8));
+        recProfileView.setLayoutParams(lp(6, 4));
+        root.addView(recProfileView);
+
+        root.addView(label("条件（タップで切替）"));
+        Button recStatusBtn = conditionButton(STATUS_LABELS, i -> recStatusIdx = i);
+        root.addView(recStatusBtn);
+
+        Button upd = new Button(this);
+        upd.setText("おすすめを更新");
+        styleButton(upd);
+        upd.setLayoutParams(lp(8, 4));
+        upd.setOnClickListener(v -> updateRecommend(true));
+        root.addView(upd);
+
+        recStatus = new TextView(this);
+        recStatus.setTextSize(14); recStatus.setTextColor(0xFF000000);
+        root.addView(recStatus);
+
+        ListView lv = new ListView(this);
+        recAdapter = new WorkAdapter(recWorks, false);
+        lv.setAdapter(recAdapter);
+        styleList(lv);
+        lv.setOnTouchListener((v, ev) -> {
+            v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+        root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
+
+        root.addView(section("AI連携（任意）"));
+        aiProfileView = new TextView(this);
+        aiProfileView.setTextSize(14); aiProfileView.setTextColor(0xFF222222);
+        aiProfileView.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        aiProfileView.setPadding(dp(10), dp(8), dp(10), dp(8));
+        aiProfileView.setLayoutParams(lp(6, 4));
+        root.addView(aiProfileView);
+        Button aiProf = new Button(this);
+        aiProf.setText("AIで好みを抽出");
+        styleButton(aiProf);
+        aiProf.setLayoutParams(lp(6, 4));
+        aiProf.setOnClickListener(v -> runAiProfile());
+        root.addView(aiProf);
+        Button aiSearch = new Button(this);
+        aiSearch.setText("AI検索（おすすめをAIで並べ替え）");
+        styleButton(aiSearch);
+        aiSearch.setLayoutParams(lp(4, 4));
+        aiSearch.setOnClickListener(v -> runAiSearch());
+        root.addView(aiSearch);
+
+        root.addView(label("AIの種類（タップで切替）"));
+        aiProviderBtn = new Button(this);
+        aiProviderBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+        aiProviderBtn.setTextColor(0xFF000000);
+        aiProviderBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        aiProviderBtn.setTextSize(15); aiProviderBtn.setAllCaps(false);
+        aiProviderBtn.setMinHeight(dp(48));
+        aiProvider = prefs().getInt("aiProvider", 0);
+        aiProviderBtn.setText("AI: " + AI_PROVIDERS[aiProvider] + "  ▽");
+        aiProviderBtn.setOnClickListener(v -> {
+            aiProvider = (aiProvider + 1) % AI_PROVIDERS.length;
+            prefs().edit().putInt("aiProvider", aiProvider).apply();
+            aiProviderBtn.setText("AI: " + AI_PROVIDERS[aiProvider] + "  ▽");
+            aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
+        });
+        root.addView(aiProviderBtn);
+        root.addView(label("APIキー（この端末の中だけに保存されます）"));
+        aiKeyInput = new EditText(this);
+        aiKeyInput.setHint("APIキーを入力");
+        styleInput(aiKeyInput);
+        aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
+        root.addView(aiKeyInput);
+        Button saveKey = new Button(this);
+        saveKey.setText("APIキーを保存");
+        styleButton(saveKey);
+        saveKey.setLayoutParams(lp(4, 4));
+        saveKey.setOnClickListener(v -> {
+            prefs().edit().putString("aiKey" + aiProvider,
+                aiKeyInput.getText().toString().trim()).apply();
+            Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show();
+            refreshAiViews();
+        });
+        root.addView(saveKey);
+
+        root.addView(section("履歴と書庫"));
+        Button histBtn = new Button(this);
+        histBtn.setText("読書履歴を見る・取り消す");
+        styleButton(histBtn);
+        histBtn.setLayoutParams(lp(6, 4));
+        histBtn.setOnClickListener(v -> showHistoryDialog());
+        root.addView(histBtn);
+        Button backfill = new Button(this);
+        backfill.setText("書庫の情報（タグ等）を取り直す");
+        styleButton(backfill);
+        backfill.setLayoutParams(lp(4, 4));
+        backfill.setOnClickListener(v -> backfillLibraryMeta());
+        root.addView(backfill);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        recScroll = scroll;
+        return scroll;
+    }
+
+    private void onShowRecommend() {
+        rebuildRecommendHeader();
+        loadRecCache();
+        long last = prefs().getLong("recCacheTime", 0);
+        if (!recRunning && System.currentTimeMillis() - last > 24L * 3600 * 1000) {
+            Profile p = buildProfile();
+            if (!p.topTags.isEmpty() || p.favCount + p.readCount > 0)
+                updateRecommend(false);
+        }
+    }
+
+    private void rebuildRecommendHeader() {
+        new Thread(() -> {
+            final Profile p = buildProfile();
+            runOnUiThread(() -> {
+                recInfo.setText("お気に入り " + p.favCount + "件 ・ 既読 " + p.readCount
+                    + "件 から学習中（履歴 " + loadHistory().length() + "件）");
+                tagBox.removeAllViews();
+                java.util.Set<String> ex = excludedTags();
+                int shown = 0;
+                for (String t : p.topTags) {
+                    if (shown++ >= 10) break;
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    TextView tv = new TextView(MainActivity.this);
+                    tv.setText(t + "（" + p.tagW.getOrDefault(t, 0) + "）");
+                    tv.setTextSize(15); tv.setTextColor(0xFF000000);
+                    row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                    final String tag = t;
+                    Button del = smallRowButton("外す");
+                    del.setOnClickListener(v -> {
+                        try {
+                            org.json.JSONArray a = new org.json.JSONArray(
+                                prefs().getString("excludedTags", "[]"));
+                            a.put(tag);
+                            prefs().edit().putString("excludedTags", a.toString()).apply();
+                        } catch (Exception ignored) {}
+                        rebuildRecommendHeader();
+                    });
+                    row.addView(del);
+                    tagBox.addView(row);
+                }
+                if (!ex.isEmpty()) {
+                    TextView tv = new TextView(MainActivity.this);
+                    tv.setText("学習から外しているタグ: " + String.join("、", ex) + "（タップで戻す）");
+                    tv.setTextSize(13); tv.setTextColor(0xFF444444);
+                    tv.setOnClickListener(v -> {
+                        prefs().edit().putString("excludedTags", "[]").apply();
+                        rebuildRecommendHeader();
+                    });
+                    tagBox.addView(tv);
+                }
+                StringBuilder sb = new StringBuilder();
+                if (!p.genreW.isEmpty()) {
+                    List<java.util.Map.Entry<String, Integer>> gs = new ArrayList<>(p.genreW.entrySet());
+                    gs.sort((a, b) -> b.getValue() - a.getValue());
+                    sb.append("よく読むジャンル: ");
+                    for (int i = 0; i < Math.min(3, gs.size()); i++)
+                        sb.append(i > 0 ? "、" : "").append(gs.get(i).getKey());
+                    sb.append("\n");
+                }
+                if (!p.favAuthors.isEmpty())
+                    sb.append("お気に入りの作者: ").append(String.join("、", p.favAuthors));
+                recProfileView.setText(sb.length() == 0 ? "まだ好みが集まっていません。検索結果で★や既読を押すか、書庫で「お気に入り」カテゴリへ入れてください。" : sb.toString());
+                refreshAiViews();
+            });
+        }).start();
+    }
+
+    private void refreshAiViews() {
+        if (aiProfileView == null) return;
+        String prof = prefs().getString("aiProfileText", "");
+        String key = prefs().getString("aiKey" + aiProvider, "");
+        StringBuilder sb = new StringBuilder();
+        sb.append("AIキー: ").append(key.isEmpty() ? "未設定（AIなしでも使えます）" : "設定済み（" + AI_PROVIDERS[aiProvider] + "）");
+        if (!prof.isEmpty()) sb.append("\nAIが抽出した好み: ").append(prof);
+        List<String> kw = aiKeywords();
+        if (!kw.isEmpty()) sb.append("\nAIキーワード: ").append(String.join("、", kw));
+        aiProfileView.setText(sb.toString());
+    }
+
+    private void setRecStatus(String s) { runOnUiThread(() -> { if (recStatus != null) recStatus.setText(s); }); }
+
+    private void loadRecCache() {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs().getString("recCache", "[]"));
+            recWorks.clear();
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                Work w = new Work();
+                w.title = o.optString("title"); w.author = o.optString("author");
+                w.site = o.optString("site"); w.url = o.optString("url");
+                w.key = o.optString("key"); w.tags = o.optString("tags");
+                w.genre = o.optString("genre"); w.story = o.optString("story");
+                w.episodes = o.optInt("episodes"); w.score = o.optInt("score");
+                w.reason = o.optString("reason");
+                recWorks.add(w);
+            }
+            recAdapter.notifyDataSetChanged();
+            long last = prefs().getLong("recCacheTime", 0);
+            if (last > 0) setRecStatus("前回のおすすめ: " + new java.text.SimpleDateFormat(
+                "M月d日 HH:mm", java.util.Locale.JAPAN).format(new java.util.Date(last)));
+        } catch (Exception ignored) {}
+    }
+
+    private void saveRecCache() {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (Work w : recWorks) {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("title", w.title); o.put("author", w.author); o.put("site", w.site);
+                o.put("url", w.url); o.put("key", w.key); o.put("tags", w.tags);
+                o.put("genre", w.genre); o.put("story", w.story);
+                o.put("episodes", w.episodes); o.put("score", w.score); o.put("reason", w.reason);
+                a.put(o);
+            }
+            prefs().edit().putString("recCache", a.toString())
+                .putLong("recCacheTime", System.currentTimeMillis()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    /** おすすめ候補を集めてスコア順に並べる（ハイブリッド更新の本体） */
+    private void updateRecommend(boolean manual) {
+        if (recRunning) { if (manual) Toast.makeText(this, "更新中です", Toast.LENGTH_SHORT).show(); return; }
+        recRunning = true;
+        setRecStatus("おすすめを探しています…");
+        new Thread(() -> {
+            try {
+                Profile p = buildProfile();
+                if (p.topTags.isEmpty() && p.favAuthors.isEmpty()) {
+                    setRecStatus("学習材料がまだありません。検索結果で★／既読を押すか、書庫の作品を「お気に入り」へ入れてください");
+                    return;
+                }
+                java.util.Set<String> hist = knownKeys();
+                java.util.Map<String, Work> cand = new java.util.LinkedHashMap<>();
+                java.util.Map<String, Integer> scores = new java.util.HashMap<>();
+                java.util.Map<String, java.util.Set<String>> why = new java.util.HashMap<>();
+                List<String> queries = new ArrayList<>();
+                for (int i = 0; i < Math.min(5, p.topTags.size()); i++) queries.add(p.topTags.get(i));
+                for (String q : queries) {
+                    int qw = p.tagW.getOrDefault(q, 1);
+                    try {
+                        for (Work w : searchNarou(q, 0, 0, recStatusIdx)) {
+                            if (hist.contains(w.key)) continue;
+                            cand.putIfAbsent(w.key, w);
+                            scores.put(w.key, scores.getOrDefault(w.key, 0) + qw);
+                            why.computeIfAbsent(w.key, k -> new java.util.LinkedHashSet<>()).add("タグ「" + q + "」");
+                        }
+                    } catch (Exception ignored) {}
+                    try {
+                        for (Work w : searchKakuyomu(q, 0, 0, recStatusIdx)) {
+                            if (hist.contains(w.key)) continue;
+                            cand.putIfAbsent(w.key, w);
+                            scores.put(w.key, scores.getOrDefault(w.key, 0) + qw);
+                            why.computeIfAbsent(w.key, k -> new java.util.LinkedHashSet<>()).add("タグ「" + q + "」");
+                        }
+                    } catch (Exception ignored) {}
+                    setRecStatus("おすすめを探しています…（" + cand.size() + "件）");
+                }
+                for (String author : p.favAuthors) {
+                    try {
+                        for (Work w : searchNarou(author, 0, 0, recStatusIdx)) {
+                            if (hist.contains(w.key)) continue;
+                            if (!w.author.equals(author)) continue;
+                            cand.putIfAbsent(w.key, w);
+                            scores.put(w.key, scores.getOrDefault(w.key, 0) + 10);
+                            why.computeIfAbsent(w.key, k -> new java.util.LinkedHashSet<>()).add("お気に入りの作者");
+                        }
+                    } catch (Exception ignored) {}
+                }
+                java.util.Set<String> ex = excludedTags();
+                List<Work> list = new ArrayList<>();
+                for (Work w : cand.values()) {
+                    int sc = scores.getOrDefault(w.key, 0);
+                    for (String t : w.tags.trim().split("[\\s　]+")) {
+                        if (t.isEmpty()) continue;
+                        if (ex.contains(t)) { sc = -1; break; }
+                        sc += p.tagW.getOrDefault(t, 0);
+                    }
+                    if (sc < 0) continue;
+                    if (!w.genre.isEmpty()) sc += p.genreW.getOrDefault(w.genre, 0);
+                    w.score = sc;
+                    java.util.Set<String> rs = why.get(w.key);
+                    w.reason = rs == null ? "" : String.join("、", rs) + "が一致";
+                    list.add(w);
+                }
+                list.sort((a, b) -> a.score != b.score
+                    ? Integer.compare(b.score, a.score)
+                    : Integer.compare(b.episodes, a.episodes));
+                if (list.size() > 30) list = list.subList(0, 30);
+                final List<Work> fin = list;
+                runOnUiThread(() -> {
+                    recWorks.clear(); recWorks.addAll(fin);
+                    recAdapter.notifyDataSetChanged();
+                    saveRecCache();
+                    setRecStatus("おすすめ " + fin.size() + "件（" + new java.text.SimpleDateFormat(
+                        "M月d日 HH:mm", java.util.Locale.JAPAN).format(new java.util.Date()) + " 更新）");
+                });
+            } catch (Exception e) {
+                setRecStatus("おすすめ更新に失敗: " + e.getMessage());
+            } finally {
+                recRunning = false;
+            }
+        }).start();
+    }
+
+    private void showHistoryDialog() {
+        new Thread(() -> {
+            final org.json.JSONArray h = loadHistory();
+            final List<String> labels = new ArrayList<>();
+            final List<String> keys = new ArrayList<>();
+            try {
+                for (int i = h.length() - 1; i >= 0; i--) {
+                    org.json.JSONObject o = h.getJSONObject(i);
+                    labels.add((o.optBoolean("fav", false) ? "★ " : "既読 ") + o.optString("title")
+                        + "\n" + o.optString("author") + " ・ " + o.optString("site"));
+                    keys.add(o.optString("key"));
+                }
+            } catch (Exception ignored) {}
+            runOnUiThread(() -> {
+                if (labels.isEmpty()) {
+                    Toast.makeText(this, "履歴はまだありません", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle("読書履歴（タップで登録を取り消す）")
+                    .setItems(labels.toArray(new String[0]), (d, which) -> {
+                        removeHistory(keys.get(which));
+                        Toast.makeText(this, "履歴から消しました", Toast.LENGTH_SHORT).show();
+                        rebuildRecommendHeader();
+                    }).show();
+            });
+        }).start();
+    }
+
+    /** 既存の書庫メタにタグ等が無いものを取り直す */
+    private void backfillLibraryMeta() {
+        Toast.makeText(this, "書庫の情報を取り直しています…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int done = 0, total = 0;
+            File[] fs = bookDir().listFiles((d, n) -> n.toLowerCase().endsWith(".epub"));
+            if (fs != null) for (File f : fs) {
+                File meta = new File(f.getParentFile(), f.getName() + ".json");
+                try {
+                    if (!meta.exists()) continue;
+                    String json = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8);
+                    org.json.JSONObject o = new org.json.JSONObject(json);
+                    if (!o.optString("tags").isEmpty()) continue;
+                    String url = o.optString("url");
+                    if (url.isEmpty()) continue;
+                    total++;
+                    Work m = fetchWorkMeta(url);
+                    if (m == null) continue;
+                    o.put("tags", m.tags); o.put("genre", m.genre); o.put("story", m.story);
+                    if (o.optString("author").isEmpty()) o.put("author", m.author);
+                    try (FileOutputStream fos = new FileOutputStream(meta)) {
+                        fos.write(o.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    Work hw = new Work();
+                    hw.title = o.optString("title"); hw.author = o.optString("author");
+                    hw.site = o.optString("site"); hw.url = url; hw.key = workKey(url);
+                    hw.tags = m.tags; hw.genre = m.genre; hw.story = m.story;
+                    addHistory(hw, "お気に入り".equals(categoryOf(f)), "epub");
+                    done++;
+                } catch (Exception ignored) {}
+            }
+            final int dn = done, tt = total;
+            runOnUiThread(() -> {
+                Toast.makeText(this, "取り直し完了: " + dn + " / " + tt + "件", Toast.LENGTH_LONG).show();
+                rebuildRecommendHeader();
+            });
+        }).start();
+    }
+
+    // ---- AI連携 ----
+    private String aiKey() { return prefs().getString("aiKey" + aiProvider, ""); }
+
+    private String httpPost(String url, String jsonBody, java.util.Map<String, String> headers) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod("POST");
+        c.setConnectTimeout(20000); c.setReadTimeout(60000);
+        c.setRequestProperty("Content-Type", "application/json");
+        if (headers != null) for (java.util.Map.Entry<String, String> e : headers.entrySet())
+            c.setRequestProperty(e.getKey(), e.getValue());
+        c.setDoOutput(true);
+        try (java.io.OutputStream os = c.getOutputStream()) {
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        String resp = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
+        if (code >= 400) throw new Exception("AIの呼び出しに失敗（HTTP " + code + "）");
+        return resp;
+    }
+
+    /** プロバイダに応じたAI呼び出し。応答テキストを返す */
+    private String aiChat(String prompt) throws Exception {
+        String key = aiKey();
+        if (key.isEmpty()) throw new Exception("AIキーが未設定です");
+        if (aiProvider == 0) { // Gemini
+            org.json.JSONObject body = new org.json.JSONObject();
+            org.json.JSONArray contents = new org.json.JSONArray();
+            org.json.JSONObject part = new org.json.JSONObject();
+            part.put("text", prompt);
+            org.json.JSONObject content = new org.json.JSONObject();
+            content.put("parts", new org.json.JSONArray().put(part));
+            contents.put(content);
+            body.put("contents", contents);
+            String resp = httpPost("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + key,
+                body.toString(), null);
+            org.json.JSONObject o = new org.json.JSONObject(resp);
+            return o.getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
+        } else if (aiProvider == 1) { // OpenAI
+            org.json.JSONObject body = new org.json.JSONObject();
+            body.put("model", "gpt-4o-mini");
+            org.json.JSONObject msg = new org.json.JSONObject();
+            msg.put("role", "user"); msg.put("content", prompt);
+            body.put("messages", new org.json.JSONArray().put(msg));
+            java.util.Map<String, String> h = new java.util.HashMap<>();
+            h.put("Authorization", "Bearer " + key);
+            String resp = httpPost("https://api.openai.com/v1/chat/completions", body.toString(), h);
+            org.json.JSONObject o = new org.json.JSONObject(resp);
+            return o.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+        } else { // Claude
+            org.json.JSONObject body = new org.json.JSONObject();
+            body.put("model", "claude-3-5-haiku-latest");
+            body.put("max_tokens", 2000);
+            org.json.JSONObject msg = new org.json.JSONObject();
+            msg.put("role", "user"); msg.put("content", prompt);
+            body.put("messages", new org.json.JSONArray().put(msg));
+            java.util.Map<String, String> h = new java.util.HashMap<>();
+            h.put("x-api-key", key);
+            h.put("anthropic-version", "2023-06-01");
+            String resp = httpPost("https://api.anthropic.com/v1/messages", body.toString(), h);
+            org.json.JSONObject o = new org.json.JSONObject(resp);
+            return o.getJSONArray("content").getJSONObject(0).getString("text");
+        }
+    }
+
+    private String extractJson(String text) {
+        int a = text.indexOf('{'), b = text.lastIndexOf('}');
+        if (a >= 0 && b > a) return text.substring(a, b + 1);
+        a = text.indexOf('['); b = text.lastIndexOf(']');
+        if (a >= 0 && b > a) return text.substring(a, b + 1);
+        return text;
+    }
+
+    /** AIで好みを抽出: お気に入りのタグ・あらすじから好みプロファイルを作る */
+    private void runAiProfile() {
+        if (aiKey().isEmpty()) {
+            Toast.makeText(this, "AIキーが未設定です。下の設定でキーを保存してください", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "AIで好みを抽出しています…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                List<Work> favs = new ArrayList<>();
+                org.json.JSONArray h = loadHistory();
+                for (int i = 0; i < h.length(); i++) {
+                    org.json.JSONObject o = h.getJSONObject(i);
+                    if (!o.optBoolean("fav", false)) continue;
+                    Work w = new Work();
+                    w.title = o.optString("title"); w.tags = o.optString("tags");
+                    w.genre = o.optString("genre"); w.story = o.optString("story");
+                    favs.add(w);
+                }
+                for (org.json.JSONObject o : libraryMetas()) {
+                    if (!"お気に入り".equals(o.optString("_category"))) continue;
+                    Work w = new Work();
+                    w.title = o.optString("title"); w.tags = o.optString("tags");
+                    w.genre = o.optString("genre"); w.story = o.optString("story");
+                    favs.add(w);
+                }
+                if (favs.isEmpty()) {
+                    runOnUiThread(() -> Toast.makeText(this,
+                        "お気に入りがまだありません", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                StringBuilder in = new StringBuilder();
+                int n = 0;
+                for (Work w : favs) {
+                    if (n++ >= 15) break;
+                    in.append("・").append(w.title).append("／ジャンル:").append(w.genre)
+                      .append("／タグ:").append(w.tags).append("／あらすじ:")
+                      .append(w.story.length() > 200 ? w.story.substring(0, 200) : w.story).append("\n");
+                }
+                String prompt = "次は、ある読者がお気に入りにした小説の一覧です。この読者の好みの傾向（好むテーマ、舞台、主人公像、展開や雰囲気）を分析してください。"
+                    + "回答はJSONだけにしてください。形式: {\"profile\":\"好みの傾向を200字以内の文章で\",\"keywords\":[\"検索に使えるキーワードを10個まで\"]}\n\n"
+                    + in;
+                String text = aiChat(prompt);
+                org.json.JSONObject o = new org.json.JSONObject(extractJson(text));
+                String prof = o.optString("profile", "");
+                org.json.JSONArray kw = o.optJSONArray("keywords");
+                org.json.JSONArray save = new org.json.JSONArray();
+                if (kw != null) for (int i = 0; i < kw.length(); i++) save.put(kw.getString(i));
+                prefs().edit().putString("aiProfileText", prof)
+                    .putString("aiKeywords", save.toString()).apply();
+                runOnUiThread(() -> {
+                    refreshAiViews();
+                    rebuildRecommendHeader();
+                    Toast.makeText(this, "AIで好みを抽出しました", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                    "AI抽出に失敗: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    /** AI検索: おすすめ候補のあらすじを好みプロファイルと照合して並べ替える */
+    private void runAiSearch() {
+        if (aiKey().isEmpty()) {
+            Toast.makeText(this, "AIキーが未設定です。下の設定でキーを保存してください", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (recWorks.isEmpty()) {
+            Toast.makeText(this, "先に「おすすめを更新」してください", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "AI検索をしています…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                // カクヨム候補はあらすじが無いので先に取る（上位10件まで）
+                int filled = 0;
+                for (Work w : recWorks) {
+                    if (filled >= 10) break;
+                    if (w.story.isEmpty()) {
+                        try {
+                            Work m = fetchWorkMeta(w.url);
+                            if (m != null) { w.story = m.story; w.tags = m.tags; w.genre = m.genre; w.author = m.author; filled++; }
+                        } catch (Exception ignored) {}
+                    }
+                }
+                Profile p = buildProfile();
+                String profText = prefs().getString("aiProfileText", "");
+                StringBuilder in = new StringBuilder();
+                in.append("読者の好み:\n・よく読むタグ: ")
+                  .append(String.join("、", p.topTags.subList(0, Math.min(10, p.topTags.size())))).append("\n");
+                if (!profText.isEmpty()) in.append("・AIが抽出した好み: ").append(profText).append("\n");
+                in.append("\n候補作品:\n");
+                int n = 0;
+                for (Work w : recWorks) {
+                    if (n >= 20) break;
+                    in.append(n + 1).append(". ").append(w.title).append("／タグ:").append(w.tags)
+                      .append("／あらすじ:")
+                      .append(w.story.length() > 150 ? w.story.substring(0, 150) : w.story).append("\n");
+                    n++;
+                }
+                in.append("\n各候補について、この読者への適合度を0〜100で採点し、理由を一言（20字以内）で添えてください。"
+                    + "回答はJSON配列だけにしてください。形式: [{\"i\":1,\"score\":85,\"reason\":\"...\"}]");
+                String text = aiChat(in.toString());
+                org.json.JSONArray arr = new org.json.JSONArray(extractJson(text));
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.getJSONObject(i);
+                    int idx = o.optInt("i", 0) - 1;
+                    if (idx < 0 || idx >= recWorks.size()) continue;
+                    Work w = recWorks.get(idx);
+                    w.aiScore = o.optInt("score", 0);
+                    w.reason = "AI: " + o.optString("reason", "") + "（適合度" + w.aiScore + "）";
+                }
+                recWorks.sort((a, b) -> Integer.compare(b.aiScore, a.aiScore));
+                runOnUiThread(() -> {
+                    recAdapter.notifyDataSetChanged();
+                    saveRecCache();
+                    setRecStatus("AI検索で並べ替えました");
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                    "AI検索に失敗（通常のおすすめ順のままです）: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
 
     private void writeEpub(Novel novel, File out) throws Exception {
         try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(out))) {
