@@ -35,6 +35,7 @@ import java.util.zip.ZipOutputStream;
 
 public class MainActivity extends Activity {
     private EditText urlInput;
+    private TextView targetInfo;
     private EditText searchInput;
     private TextView status;
     private ListView listView;
@@ -88,7 +89,106 @@ public class MainActivity extends Activity {
     private final List<Boolean> historyFavs = new ArrayList<>();
     private TextView historyInfo;
 
-    /** 条件プルダウン（タップ切替の代わり） */
+    // ---- v4.2 ----
+    private int histFavFilter = 0; // 0すべて 1★ 2既読
+    private String histGenreFilter = "";
+    private LinearLayout histFavBar, histGenreBar;
+    private final List<Work> histAllWorks = new ArrayList<>();
+    private final List<Boolean> histAllFavs = new ArrayList<>();
+    private final List<String> bookLabels = new ArrayList<>();
+    private android.widget.BaseAdapter libraryAdapter;
+
+    /** お気に入りキー集合（履歴★＋書庫のお気に入りカテゴリ） */
+    private java.util.Set<String> favKeys() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optBoolean("fav", false)) out.add(o.optString("key"));
+            }
+        } catch (Exception ignored) {}
+        for (org.json.JSONObject o : libraryMetas())
+            if ("お気に入り".equals(o.optString("_category"))) {
+                String k = workKey(o.optString("url"));
+                if (!k.isEmpty()) out.add(k);
+            }
+        return out;
+    }
+
+    /** 大きな★トグルボタン（★=お気に入り／☆=通常） */
+    private Button starButton(final Work w, final android.widget.BaseAdapter ad) {
+        Button b = new Button(this);
+        b.setText(w.fav ? "★" : "☆");
+        b.setTextSize(28);
+        b.setTextColor(0xFF000000);
+        b.setBackgroundColor(0x00000000);
+        b.setAllCaps(false);
+        b.setMinWidth(dp(56)); b.setMinHeight(dp(56));
+        b.setPadding(0, 0, 0, 0);
+        b.setOnClickListener(v -> onStarToggle(w, ad));
+        return b;
+    }
+
+    private void onStarToggle(final Work w, final android.widget.BaseAdapter ad) {
+        if (w.fav) {
+            w.fav = false;
+            setHistoryFav(w.key, false);
+            Toast.makeText(this, "お気に入りを外しました", Toast.LENGTH_SHORT).show();
+        } else {
+            w.fav = true;
+            addHistory(w, true, "search");
+            Toast.makeText(this, "★お気に入りにしました", Toast.LENGTH_SHORT).show();
+            if (w.tags.isEmpty() && w.site.equals("カクヨム")) {
+                new Thread(() -> {
+                    try {
+                        Work m = fetchWorkMeta(w.url);
+                        if (m != null) { w.tags = m.tags; w.genre = m.genre; w.story = m.story; w.author = m.author; addHistory(w, true, "search"); }
+                    } catch (Exception ignored) {}
+                }).start();
+            }
+        }
+        if (ad != null) ad.notifyDataSetChanged();
+    }
+
+    /** 状態のトグルボタン（指定なし／完結のみ／連載中のみ） */
+    private LinearLayout statusToggle(java.util.function.IntConsumer onChange) {
+        String[] labels = {"指定なし", "完結のみ", "連載中のみ"};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final Button[] btns = new Button[3];
+        for (int i = 0; i < 3; i++) {
+            Button b = new Button(this);
+            b.setText(labels[i]);
+            b.setTextSize(14);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(48));
+            final int idx = i;
+            b.setOnClickListener(v -> {
+                for (int j = 0; j < 3; j++) {
+                    boolean sel = j == idx;
+                    btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+                    btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+                }
+                onChange.accept(idx);
+            });
+            btns[i] = b;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) p.leftMargin = dp(4);
+            if (i < 2) p.rightMargin = dp(4);
+            row.addView(b, p);
+        }
+        btns[0].setBackground(box(0xFF000000, 0xFF000000, 2));
+        btns[0].setTextColor(0xFFFFFFFF);
+        for (int j = 1; j < 3; j++) {
+            btns[j].setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+            btns[j].setTextColor(0xFF000000);
+        }
+        return row;
+    }
+
+    /** 条件プルダウン */
     private android.widget.Spinner conditionSpinner(String[] labels, java.util.function.IntConsumer onChange) {
         android.widget.Spinner sp = new android.widget.Spinner(this);
         ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
@@ -122,6 +222,7 @@ public class MainActivity extends Activity {
         String tags = "", genre = "", story = "";
         int episodes = 0, score = 0, aiScore = -1;
         String reason = "";
+        boolean fav = false;
     }
 
     /** 検索・おすすめ結果の行（タイトル＋★＋既読ボタン） */
@@ -160,12 +261,10 @@ public class MainActivity extends Activity {
                 dl.setOnClickListener(v -> selectRecResult(w));
                 row.addView(dl);
             }
-            Button fav = smallRowButton("★");
-            fav.setOnClickListener(v -> onWorkAction(w, true, this));
-            row.addView(fav);
             Button read = smallRowButton("既読");
             read.setOnClickListener(v -> onWorkAction(w, false, this));
             row.addView(read);
+            row.addView(starButton(w, this));
             return row;
         }
     }
@@ -453,8 +552,56 @@ public class MainActivity extends Activity {
         catScroll.setLayoutParams(lp(0, 8));
         root.addView(catScroll);
         listView = new ListView(this);
-        adapter = einkAdapter();
-        listView.setAdapter(adapter);
+        libraryAdapter = new android.widget.BaseAdapter() {
+            public int getCount() { return bookLabels.size(); }
+            public Object getItem(int p) { return bookLabels.get(p); }
+            public long getItemId(int p) { return p; }
+            public View getView(int pos, View convert, android.view.ViewGroup parent) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setBackgroundColor(0xFFFFFFFF);
+                row.setPadding(dp(6), dp(4), dp(6), dp(4));
+                TextView tv = new TextView(MainActivity.this);
+                tv.setText(bookLabels.get(pos));
+                tv.setTextColor(0xFF000000); tv.setTextSize(16);
+                tv.setPadding(dp(6), dp(6), dp(6), dp(6));
+                row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                if (pos < books.size()) {
+                    final File f = books.get(pos);
+                    final boolean fav = "お気に入り".equals(categoryOf(f));
+                    Button star = new Button(MainActivity.this);
+                    star.setText(fav ? "★" : "☆");
+                    star.setTextSize(28); star.setTextColor(0xFF000000);
+                    star.setBackgroundColor(0x00000000);
+                    star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
+                    star.setPadding(0, 0, 0, 0);
+                    star.setOnClickListener(v -> {
+                        setCategory(f, fav ? "既読" : "お気に入り");
+                        try {
+                            File meta = new File(f.getParentFile(), f.getName() + ".json");
+                            if (meta.exists()) {
+                                String json = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8);
+                                org.json.JSONObject o = new org.json.JSONObject(json);
+                                Work hw = new Work();
+                                hw.title = o.optString("title"); hw.author = o.optString("author");
+                                hw.site = o.optString("site"); hw.url = o.optString("url");
+                                hw.key = workKey(hw.url); hw.tags = o.optString("tags");
+                                hw.genre = o.optString("genre"); hw.story = o.optString("story");
+                                if (!hw.key.isEmpty()) {
+                                    if (fav) { addHistory(hw, false, "epub"); setHistoryFav(hw.key, false); }
+                                    else addHistory(hw, true, "epub");
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                        Toast.makeText(MainActivity.this, fav ? "お気に入りを外しました" : "★お気に入りにしました", Toast.LENGTH_SHORT).show();
+                        refreshList();
+                    });
+                    row.addView(star);
+                }
+                return row;
+            }
+        };
+        listView.setAdapter(libraryAdapter);
         styleList(listView);
         listView.setOnItemClickListener((p, v, pos, id) -> { if (pos < books.size()) openBook(books.get(pos)); });
         listView.setOnItemLongClickListener((p, v, pos, id) -> {
@@ -467,6 +614,15 @@ public class MainActivity extends Activity {
 
     private View buildImportScreen() {
         LinearLayout root = screenRoot();
+
+        targetInfo = new TextView(this);
+        targetInfo.setText("ダウンロード対象: 未選択（検索結果・おすすめ・履歴から選んでください）");
+        targetInfo.setTextSize(16); targetInfo.setTextColor(0xFFFFFFFF);
+        targetInfo.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        targetInfo.setBackground(box(0xFF000000, 0xFF000000, 2));
+        targetInfo.setPadding(dp(12), dp(10), dp(12), dp(10));
+        targetInfo.setLayoutParams(lp(0, 10));
+        root.addView(targetInfo);
 
         root.addView(section("① 作品をさがす"));
         root.addView(label("検索キーワード"));
@@ -500,13 +656,12 @@ public class MainActivity extends Activity {
         condRow.setLayoutParams(lp(0, 4));
         android.widget.Spinner orderSp = conditionSpinner(ORDER_LABELS, i -> orderIdx = i);
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, -2, 1);
-        op.rightMargin = dp(6);
         condRow.addView(orderSp, op);
-        android.widget.Spinner statusSp = conditionSpinner(STATUS_LABELS, i -> statusIdx = i);
-        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, -2, 1);
-        sp2.leftMargin = dp(6);
-        condRow.addView(statusSp, sp2);
         root.addView(condRow);
+        root.addView(label("状態"));
+        LinearLayout statusTgl = statusToggle(i -> statusIdx = i);
+        statusTgl.setLayoutParams(lp(0, 4));
+        root.addView(statusTgl);
         android.widget.Spinner genreSp = conditionSpinner(GENRE_LABELS, i -> genreIdx = i);
         genreSp.setLayoutParams(lp(0, 4));
         root.addView(genreSp);
@@ -745,10 +900,9 @@ public class MainActivity extends Activity {
             }
             runOnUiThread(() -> {
                 books.clear(); books.addAll(found);
-                adapter.clear();
-                for (String l : labels) adapter.add(l);
-                if (labels.isEmpty()) adapter.add("このカテゴリにはまだ小説がありません");
-                adapter.notifyDataSetChanged();
+                bookLabels.clear(); bookLabels.addAll(labels);
+                if (labels.isEmpty()) bookLabels.add("このカテゴリにはまだ小説がありません");
+                if (libraryAdapter != null) libraryAdapter.notifyDataSetChanged();
                 rebuildCategoryBar(counts);
             });
         }).start();
@@ -981,14 +1135,29 @@ public class MainActivity extends Activity {
         resultAdapter.notifyDataSetChanged();
         Work w = resultWorks.get(pos);
         urlInput.setText(w.url);
+        showDownloadTarget(w);
         if (importScroll != null)
             importScroll.post(() -> importScroll.smoothScrollBy(0, dp(260)));
         setStatus("選択: " + w.title + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
     }
 
+    private void showDownloadTarget(Work w) {
+        if (targetInfo == null) return;
+        StringBuilder t = new StringBuilder("ダウンロード対象: ").append(w.title);
+        StringBuilder a = new StringBuilder();
+        if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
+        if (!w.site.isEmpty()) a.append(w.site);
+        if (w.episodes > 0) a.append(" ・ 全").append(w.episodes).append("話");
+        if (a.length() > 0) t.append("\n").append(a);
+        t.append("\nこの作品をダウンロードします");
+        targetInfo.setText(t.toString());
+    }
+
     private void selectRecResult(Work w) {
         urlInput.setText(w.url);
+        showDownloadTarget(w);
         showScreen(importScreen);
+        if (importScroll != null) importScroll.post(() -> importScroll.scrollTo(0, 0));
         setStatus("選択: " + w.title + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
         Toast.makeText(this, "取り込み画面にURLを入れました", Toast.LENGTH_SHORT).show();
     }
@@ -1009,6 +1178,8 @@ public class MainActivity extends Activity {
                     else filtered.add(w);
                 }
                 final int sk = skipped;
+                java.util.Set<String> fk = favKeys();
+                for (Work w : filtered) w.fav = fk.contains(w.key);
                 runOnUiThread(() -> {
                     resultWorks.clear(); resultWorks.addAll(filtered);
                     selectedResult = -1;
@@ -1524,7 +1695,10 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    private Profile buildProfile() {
+    private Profile buildProfile() { return buildProfileInternal(true); }
+    private Profile buildProfileRaw() { return buildProfileInternal(false); }
+
+    private Profile buildProfileInternal(boolean applyExcl) {
         Profile p = new Profile();
         try {
             org.json.JSONArray h = loadHistory();
@@ -1547,7 +1721,7 @@ public class MainActivity extends Activity {
             addProfileWork(p, o.optString("tags"), o.optString("genre"),
                 o.optString("author"), "お気に入り".equals(o.optString("_category")));
         }
-        for (String t : excludedTags()) p.tagW.remove(t);
+        if (applyExcl) for (String t : excludedTags()) p.tagW.remove(t);
         // AIキーワードを重み付きで加える
         for (String kw : aiKeywords()) p.tagW.put(kw, p.tagW.getOrDefault(kw, 0) + 2);
         List<java.util.Map.Entry<String, Integer>> es = new ArrayList<>(p.tagW.entrySet());
@@ -1583,9 +1757,10 @@ public class MainActivity extends Activity {
         recProfileView.setLayoutParams(lp(6, 4));
         root.addView(recProfileView);
 
-        root.addView(label("条件"));
-        android.widget.Spinner recStatusSp = conditionSpinner(STATUS_LABELS, i -> recStatusIdx = i);
-        root.addView(recStatusSp);
+        root.addView(label("状態"));
+        LinearLayout recStatusTgl = statusToggle(i -> recStatusIdx = i);
+        recStatusTgl.setLayoutParams(lp(0, 4));
+        root.addView(recStatusTgl);
 
         Button upd = new Button(this);
         upd.setText("おすすめを更新");
@@ -1634,43 +1809,51 @@ public class MainActivity extends Activity {
 
     private void rebuildRecommendHeader() {
         new Thread(() -> {
-            final Profile p = buildProfile();
+            final Profile p = buildProfileRaw();
             runOnUiThread(() -> {
                 recInfo.setText("お気に入り " + p.favCount + "件 ・ 既読 " + p.readCount
                     + "件 から学習中（履歴 " + loadHistory().length() + "件）");
                 tagBox.removeAllViews();
                 java.util.Set<String> ex = excludedTags();
+                LinearLayout chipRow = null;
                 int shown = 0;
                 for (String t : p.topTags) {
-                    if (shown++ >= 10) break;
-                    LinearLayout row = new LinearLayout(MainActivity.this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    TextView tv = new TextView(MainActivity.this);
-                    tv.setText(t + "（" + p.tagW.getOrDefault(t, 0) + "）");
-                    tv.setTextSize(15); tv.setTextColor(0xFF000000);
-                    row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                    if (shown >= 12) break;
+                    if (shown % 3 == 0) {
+                        chipRow = new LinearLayout(MainActivity.this);
+                        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+                        chipRow.setLayoutParams(lp(0, 4));
+                        tagBox.addView(chipRow);
+                    }
+                    shown++;
                     final String tag = t;
-                    Button del = smallRowButton("外す");
-                    del.setOnClickListener(v -> {
+                    final boolean on = !ex.contains(tag);
+                    Button chip = new Button(MainActivity.this);
+                    chip.setText((on ? "★ " : "☆ ") + tag);
+                    chip.setTextSize(13);
+                    chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    chip.setAllCaps(false);
+                    chip.setMinHeight(dp(48));
+                    chip.setBackground(box(on ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+                    chip.setTextColor(on ? 0xFFFFFFFF : 0xFF000000);
+                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+                    cp.leftMargin = dp(2); cp.rightMargin = dp(2);
+                    chip.setLayoutParams(cp);
+                    chip.setOnClickListener(v -> {
                         try {
-                            org.json.JSONArray a = new org.json.JSONArray(
-                                prefs().getString("excludedTags", "[]"));
-                            a.put(tag);
-                            prefs().edit().putString("excludedTags", a.toString()).apply();
+                            java.util.Set<String> set = excludedTags();
+                            if (on) set.add(tag); else set.remove(tag);
+                            prefs().edit().putString("excludedTags",
+                                new org.json.JSONArray(set).toString()).apply();
                         } catch (Exception ignored) {}
                         rebuildRecommendHeader();
                     });
-                    row.addView(del);
-                    tagBox.addView(row);
+                    chipRow.addView(chip);
                 }
-                if (!ex.isEmpty()) {
+                if (p.topTags.isEmpty()) {
                     TextView tv = new TextView(MainActivity.this);
-                    tv.setText("学習から外しているタグ: " + String.join("、", ex) + "（タップで戻す）");
-                    tv.setTextSize(13); tv.setTextColor(0xFF444444);
-                    tv.setOnClickListener(v -> {
-                        prefs().edit().putString("excludedTags", "[]").apply();
-                        rebuildRecommendHeader();
-                    });
+                    tv.setText("まだタグが集まっていません");
+                    tv.setTextSize(14); tv.setTextColor(0xFF444444);
                     tagBox.addView(tv);
                 }
                 StringBuilder sb = new StringBuilder();
@@ -1718,6 +1901,8 @@ public class MainActivity extends Activity {
                 w.episodes = o.optInt("episodes"); w.score = o.optInt("score");
                 w.reason = o.optString("reason");
                 recWorks.add(w);
+                java.util.Set<String> fk = favKeys();
+                for (Work x : recWorks) x.fav = fk.contains(x.key);
             }
             recAdapter.notifyDataSetChanged();
             long last = prefs().getLong("recCacheTime", 0);
@@ -1811,6 +1996,8 @@ public class MainActivity extends Activity {
                     ? Integer.compare(b.score, a.score)
                     : Integer.compare(b.episodes, a.episodes));
                 if (list.size() > 30) list = list.subList(0, 30);
+                java.util.Set<String> fk2 = favKeys();
+                for (Work w : list) w.fav = fk2.contains(w.key);
                 final List<Work> fin = list;
                 runOnUiThread(() -> {
                     recWorks.clear(); recWorks.addAll(fin);
@@ -2104,6 +2291,17 @@ public class MainActivity extends Activity {
         historyInfo = new TextView(this);
         historyInfo.setTextSize(15); historyInfo.setTextColor(0xFF000000);
         root.addView(historyInfo);
+        histFavBar = new LinearLayout(this);
+        histFavBar.setOrientation(LinearLayout.HORIZONTAL);
+        histFavBar.setLayoutParams(lp(4, 4));
+        root.addView(histFavBar);
+        rebuildHistFavBar();
+        android.widget.HorizontalScrollView gScroll = new android.widget.HorizontalScrollView(this);
+        histGenreBar = new LinearLayout(this);
+        histGenreBar.setOrientation(LinearLayout.HORIZONTAL);
+        gScroll.addView(histGenreBar);
+        gScroll.setLayoutParams(lp(0, 6));
+        root.addView(gScroll);
         ListView lv = new ListView(this);
         historyAdapter = new android.widget.BaseAdapter() {
             public int getCount() { return historyWorks.size(); }
@@ -2111,8 +2309,13 @@ public class MainActivity extends Activity {
             public long getItemId(int p) { return p; }
             public View getView(int pos, View convert, android.view.ViewGroup parent) {
                 Work w = historyWorks.get(pos);
+                w.fav = historyFavs.get(pos);
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setBackgroundColor(0xFFFFFFFF);
+                row.setPadding(dp(6), dp(4), dp(6), dp(4));
                 TextView tv = new TextView(MainActivity.this);
-                StringBuilder t = new StringBuilder(historyFavs.get(pos) ? "★ " : "　 ").append(w.title);
+                StringBuilder t = new StringBuilder(w.title);
                 StringBuilder a = new StringBuilder();
                 if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
                 if (!w.site.isEmpty()) a.append(w.site);
@@ -2120,9 +2323,20 @@ public class MainActivity extends Activity {
                 if (a.length() > 0) t.append("\n").append(a);
                 tv.setText(t.toString());
                 tv.setTextColor(0xFF000000); tv.setTextSize(15);
-                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
-                tv.setBackgroundColor(0xFFFFFFFF);
-                return tv;
+                tv.setPadding(dp(6), dp(6), dp(6), dp(6));
+                row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                Button star = new Button(MainActivity.this);
+                star.setText(w.fav ? "★" : "☆");
+                star.setTextSize(28); star.setTextColor(0xFF000000);
+                star.setBackgroundColor(0x00000000);
+                star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
+                star.setPadding(0, 0, 0, 0);
+                star.setOnClickListener(v -> {
+                    setHistoryFav(w.key, !w.fav);
+                    reloadHistory();
+                });
+                row.addView(star);
+                return row;
             }
         };
         lv.setAdapter(historyAdapter);
@@ -2152,13 +2366,71 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
             runOnUiThread(() -> {
-                historyWorks.clear(); historyWorks.addAll(ws);
-                historyFavs.clear(); historyFavs.addAll(fs);
-                historyAdapter.notifyDataSetChanged();
-                int fav = 0; for (Boolean b : fs) if (b) fav++;
-                historyInfo.setText("履歴 " + ws.size() + "件（★お気に入り " + fav + "件）\n履歴の作品は検索・おすすめに出ません。EPUB化したい時はタップしてください");
+                histAllWorks.clear(); histAllWorks.addAll(ws);
+                histAllFavs.clear(); histAllFavs.addAll(fs);
+                rebuildHistGenreBar();
+                applyHistoryFilter();
             });
         }).start();
+    }
+
+    private Button filterChip(String text, boolean sel) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        b.setAllCaps(false);
+        b.setMinHeight(dp(48));
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
+        b.setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+        b.setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.rightMargin = dp(6);
+        b.setLayoutParams(p);
+        return b;
+    }
+
+    private void rebuildHistFavBar() {
+        if (histFavBar == null) return;
+        histFavBar.removeAllViews();
+        String[] labels = {"すべて", "★お気に入り", "既読"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            Button b = filterChip(labels[i], histFavFilter == i);
+            b.setOnClickListener(v -> { histFavFilter = idx; rebuildHistFavBar(); applyHistoryFilter(); });
+            histFavBar.addView(b);
+        }
+    }
+
+    private void rebuildHistGenreBar() {
+        if (histGenreBar == null) return;
+        histGenreBar.removeAllViews();
+        java.util.LinkedHashSet<String> genres = new java.util.LinkedHashSet<>();
+        for (Work w : histAllWorks) if (!w.genre.isEmpty()) genres.add(w.genre);
+        Button all = filterChip("ジャンル: すべて", histGenreFilter.isEmpty());
+        all.setOnClickListener(v -> { histGenreFilter = ""; rebuildHistGenreBar(); applyHistoryFilter(); });
+        histGenreBar.addView(all);
+        for (String g : genres) {
+            Button b = filterChip(g, histGenreFilter.equals(g));
+            b.setOnClickListener(v -> { histGenreFilter = g; rebuildHistGenreBar(); applyHistoryFilter(); });
+            histGenreBar.addView(b);
+        }
+    }
+
+    private void applyHistoryFilter() {
+        historyWorks.clear(); historyFavs.clear();
+        for (int i = 0; i < histAllWorks.size(); i++) {
+            Work w = histAllWorks.get(i);
+            boolean fav = histAllFavs.get(i);
+            if (histFavFilter == 1 && !fav) continue;
+            if (histFavFilter == 2 && fav) continue;
+            if (!histGenreFilter.isEmpty() && !histGenreFilter.equals(w.genre)) continue;
+            historyWorks.add(w); historyFavs.add(fav);
+        }
+        historyAdapter.notifyDataSetChanged();
+        int fav = 0; for (Boolean b : histAllFavs) if (b) fav++;
+        historyInfo.setText("履歴 " + histAllWorks.size() + "件（★お気に入り " + fav + "件）／表示 " + historyWorks.size()
+            + "件\n履歴の作品は検索・おすすめに出ません。EPUB化したい時はタップしてください");
     }
 
     private void setHistoryFav(String key, boolean fav) {
@@ -2181,7 +2453,9 @@ public class MainActivity extends Activity {
             .setItems(items, (d, which) -> {
                 if (which == 0) {
                     urlInput.setText(w.url);
+                    showDownloadTarget(w);
                     showScreen(importScreen);
+                    if (importScroll != null) importScroll.post(() -> importScroll.scrollTo(0, 0));
                     setStatus("選択: " + w.title + "\n履歴にある作品ですが、そのままダウンロードできます");
                 } else if (which == 1) {
                     setHistoryFav(w.key, !fav);
