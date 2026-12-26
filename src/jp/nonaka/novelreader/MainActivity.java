@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private ArrayAdapter<String> adapter;
     private volatile boolean running = false;
     private android.os.PowerManager.WakeLock wakeLock;
-    private View topScreen, importScreen, libraryScreen, recommendScreen, currentScreen;
+    private View topScreen, importScreen, libraryScreen, recommendScreen, historyScreen, settingsScreen, currentScreen;
     private android.widget.FrameLayout screenContainer;
     private Button[] bottomBtns;
     private LinearLayout categoryBar;
@@ -82,6 +82,40 @@ public class MainActivity extends Activity {
     private int aiProvider = 0;
     private static final String[] AI_PROVIDERS = {"Gemini", "OpenAI", "Claude"};
     private ScrollView recScroll;
+    // ---- v4.1 ----
+    private android.widget.BaseAdapter historyAdapter;
+    private final List<Work> historyWorks = new ArrayList<>();
+    private final List<Boolean> historyFavs = new ArrayList<>();
+    private TextView historyInfo;
+
+    /** 条件プルダウン（タップ切替の代わり） */
+    private android.widget.Spinner conditionSpinner(String[] labels, java.util.function.IntConsumer onChange) {
+        android.widget.Spinner sp = new android.widget.Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
+            @Override public View getView(int pos, View convert, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getView(pos, convert, parent);
+                tv.setTextColor(0xFF000000); tv.setTextSize(15);
+                tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                tv.setPadding(dp(10), dp(12), dp(10), dp(12));
+                return tv;
+            }
+            @Override public View getDropDownView(int pos, View convert, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(pos, convert, parent);
+                tv.setTextColor(0xFF000000); tv.setTextSize(16);
+                tv.setBackgroundColor(0xFFFFFFFF);
+                tv.setPadding(dp(12), dp(14), dp(12), dp(14));
+                return tv;
+            }
+        };
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(ad);
+        sp.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) { onChange.accept(pos); }
+            public void onNothingSelected(android.widget.AdapterView<?> p) {}
+        });
+        return sp;
+    }
 
     static class Work {
         String title = "", author = "", site = "", url = "", key = "";
@@ -114,11 +148,18 @@ public class MainActivity extends Activity {
             tv.setText(t.toString());
             tv.setTextColor(0xFF000000); tv.setTextSize(15);
             if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
-            tv.setOnClickListener(v -> {
+            View.OnClickListener rowClick = v -> {
                 if (searchList) selectSearchResult(items.indexOf(w));
                 else selectRecResult(w);
-            });
+            };
+            tv.setOnClickListener(rowClick);
+            row.setOnClickListener(rowClick);
             row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!searchList) {
+                Button dl = smallRowButton("EPUB化");
+                dl.setOnClickListener(v -> selectRecResult(w));
+                row.addView(dl);
+            }
             Button fav = smallRowButton("★");
             fav.setOnClickListener(v -> onWorkAction(w, true, this));
             row.addView(fav);
@@ -243,6 +284,8 @@ public class MainActivity extends Activity {
         topScreen = buildTopScreen();
         importScreen = buildImportScreen();
         recommendScreen = buildRecommendScreen();
+        historyScreen = buildHistoryScreen();
+        settingsScreen = buildSettingsScreen();
         libraryScreen = buildLibraryScreen();
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         frame.setBackgroundColor(0xFFFFFFFF);
@@ -259,8 +302,8 @@ public class MainActivity extends Activity {
         screenContainer.removeAllViews();
         screenContainer.addView(v, new android.widget.FrameLayout.LayoutParams(-1, -1));
         if (bottomBtns != null) {
-            View[] screens = {topScreen, importScreen, recommendScreen, libraryScreen};
-            for (int i = 0; i < 4; i++) {
+            View[] screens = {topScreen, importScreen, recommendScreen, historyScreen, libraryScreen, settingsScreen};
+            for (int i = 0; i < 6; i++) {
                 boolean sel = screens[i] == v;
                 bottomBtns[i].setBackgroundColor(sel ? 0xFFFFFFFF : 0xFF000000);
                 bottomBtns[i].setTextColor(sel ? 0xFF000000 : 0xFFFFFFFF);
@@ -268,6 +311,7 @@ public class MainActivity extends Activity {
         }
         if (v == libraryScreen) refreshList();
         if (v == recommendScreen) onShowRecommend();
+        if (v == historyScreen) reloadHistory();
     }
 
     private android.widget.FrameLayout.LayoutParams bottomMenuParams() {
@@ -282,18 +326,19 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(0xFF000000);
         bar.setPadding(dp(4), dp(4), dp(4), dp(4));
-        String[] labels = {"トップ", "取り込み", "おすすめ", "書庫"};
-        bottomBtns = new Button[4];
-        for (int i = 0; i < 4; i++) {
+        String[] labels = {"トップ", "取り込み", "おすすめ", "履歴", "書庫", "設定"};
+        bottomBtns = new Button[6];
+        for (int i = 0; i < 6; i++) {
             Button btn = new Button(this);
             btn.setText(labels[i]);
-            btn.setTextSize(15);
+            btn.setTextSize(13);
             btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             btn.setAllCaps(false);
             final int idx = i;
             btn.setOnClickListener(v -> showScreen(
                 idx == 0 ? topScreen : idx == 1 ? importScreen
-                : idx == 2 ? recommendScreen : libraryScreen));
+                : idx == 2 ? recommendScreen : idx == 3 ? historyScreen
+                : idx == 4 ? libraryScreen : settingsScreen));
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -1, 1);
             lp2.leftMargin = dp(2); lp2.rightMargin = dp(2);
             bar.addView(btn, lp2);
@@ -449,22 +494,22 @@ public class MainActivity extends Activity {
         searchRow.addView(kakuBtn, kp);
         root.addView(searchRow);
 
-        root.addView(label("検索条件（タップで切替）"));
+        root.addView(label("検索条件"));
         LinearLayout condRow = new LinearLayout(this);
         condRow.setOrientation(LinearLayout.HORIZONTAL);
         condRow.setLayoutParams(lp(0, 4));
-        Button orderBtn = conditionButton(ORDER_LABELS, i -> orderIdx = i);
+        android.widget.Spinner orderSp = conditionSpinner(ORDER_LABELS, i -> orderIdx = i);
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, -2, 1);
         op.rightMargin = dp(6);
-        condRow.addView(orderBtn, op);
-        Button statusBtn = conditionButton(STATUS_LABELS, i -> statusIdx = i);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, -2, 1);
-        sp.leftMargin = dp(6);
-        condRow.addView(statusBtn, sp);
+        condRow.addView(orderSp, op);
+        android.widget.Spinner statusSp = conditionSpinner(STATUS_LABELS, i -> statusIdx = i);
+        LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, -2, 1);
+        sp2.leftMargin = dp(6);
+        condRow.addView(statusSp, sp2);
         root.addView(condRow);
-        Button genreBtn = conditionButton(GENRE_LABELS, i -> genreIdx = i);
-        genreBtn.setLayoutParams(lp(0, 4));
-        root.addView(genreBtn);
+        android.widget.Spinner genreSp = conditionSpinner(GENRE_LABELS, i -> genreIdx = i);
+        genreSp.setLayoutParams(lp(0, 4));
+        root.addView(genreSp);
 
         root.addView(label("検索結果（タップで選択／★＝お気に入り登録／既読＝読んだ）"));
         resultView = new ListView(this);
@@ -475,7 +520,7 @@ public class MainActivity extends Activity {
             v.getParent().requestDisallowInterceptTouchEvent(true);
             return false;
         });
-        root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(200)));
+        root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(360)));
 
         root.addView(section("② ダウンロード"));
         root.addView(label("作品URL"));
@@ -1538,9 +1583,9 @@ public class MainActivity extends Activity {
         recProfileView.setLayoutParams(lp(6, 4));
         root.addView(recProfileView);
 
-        root.addView(label("条件（タップで切替）"));
-        Button recStatusBtn = conditionButton(STATUS_LABELS, i -> recStatusIdx = i);
-        root.addView(recStatusBtn);
+        root.addView(label("条件"));
+        android.widget.Spinner recStatusSp = conditionSpinner(STATUS_LABELS, i -> recStatusIdx = i);
+        root.addView(recStatusSp);
 
         Button upd = new Button(this);
         upd.setText("おすすめを更新");
@@ -1563,73 +1608,10 @@ public class MainActivity extends Activity {
         });
         root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
 
-        root.addView(section("AI連携（任意）"));
-        aiProfileView = new TextView(this);
-        aiProfileView.setTextSize(14); aiProfileView.setTextColor(0xFF222222);
-        aiProfileView.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
-        aiProfileView.setPadding(dp(10), dp(8), dp(10), dp(8));
-        aiProfileView.setLayoutParams(lp(6, 4));
-        root.addView(aiProfileView);
-        Button aiProf = new Button(this);
-        aiProf.setText("AIで好みを抽出");
-        styleButton(aiProf);
-        aiProf.setLayoutParams(lp(6, 4));
-        aiProf.setOnClickListener(v -> runAiProfile());
-        root.addView(aiProf);
-        Button aiSearch = new Button(this);
-        aiSearch.setText("AI検索（おすすめをAIで並べ替え）");
-        styleButton(aiSearch);
-        aiSearch.setLayoutParams(lp(4, 4));
-        aiSearch.setOnClickListener(v -> runAiSearch());
-        root.addView(aiSearch);
-
-        root.addView(label("AIの種類（タップで切替）"));
-        aiProviderBtn = new Button(this);
-        aiProviderBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        aiProviderBtn.setTextColor(0xFF000000);
-        aiProviderBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        aiProviderBtn.setTextSize(15); aiProviderBtn.setAllCaps(false);
-        aiProviderBtn.setMinHeight(dp(48));
-        aiProvider = prefs().getInt("aiProvider", 0);
-        aiProviderBtn.setText("AI: " + AI_PROVIDERS[aiProvider] + "  ▽");
-        aiProviderBtn.setOnClickListener(v -> {
-            aiProvider = (aiProvider + 1) % AI_PROVIDERS.length;
-            prefs().edit().putInt("aiProvider", aiProvider).apply();
-            aiProviderBtn.setText("AI: " + AI_PROVIDERS[aiProvider] + "  ▽");
-            aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
-        });
-        root.addView(aiProviderBtn);
-        root.addView(label("APIキー（この端末の中だけに保存されます）"));
-        aiKeyInput = new EditText(this);
-        aiKeyInput.setHint("APIキーを入力");
-        styleInput(aiKeyInput);
-        aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
-        root.addView(aiKeyInput);
-        Button saveKey = new Button(this);
-        saveKey.setText("APIキーを保存");
-        styleButton(saveKey);
-        saveKey.setLayoutParams(lp(4, 4));
-        saveKey.setOnClickListener(v -> {
-            prefs().edit().putString("aiKey" + aiProvider,
-                aiKeyInput.getText().toString().trim()).apply();
-            Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show();
-            refreshAiViews();
-        });
-        root.addView(saveKey);
-
-        root.addView(section("履歴と書庫"));
-        Button histBtn = new Button(this);
-        histBtn.setText("読書履歴を見る・取り消す");
-        styleButton(histBtn);
-        histBtn.setLayoutParams(lp(6, 4));
-        histBtn.setOnClickListener(v -> showHistoryDialog());
-        root.addView(histBtn);
-        Button backfill = new Button(this);
-        backfill.setText("書庫の情報（タグ等）を取り直す");
-        styleButton(backfill);
-        backfill.setLayoutParams(lp(4, 4));
-        backfill.setOnClickListener(v -> backfillLibraryMeta());
-        root.addView(backfill);
+        TextView aiNote = new TextView(this);
+        aiNote.setText("AIの種類とAPIキーは「設定」タブで変更できます");
+        aiNote.setTextSize(13); aiNote.setTextColor(0xFF444444);
+        root.addView(aiNote);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFFFFFFFF);
@@ -1637,6 +1619,7 @@ public class MainActivity extends Activity {
         recScroll = scroll;
         return scroll;
     }
+
 
     private void onShowRecommend() {
         rebuildRecommendHeader();
@@ -2110,6 +2093,186 @@ public class MainActivity extends Activity {
                     "AI検索に失敗（通常のおすすめ順のままです）: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
         }).start();
+    }
+
+
+    // ================= v4.1 履歴タブ・設定タブ =================
+
+    private View buildHistoryScreen() {
+        LinearLayout root = screenRoot();
+        root.addView(section("読書履歴（タップで管理／EPUB化もここから）"));
+        historyInfo = new TextView(this);
+        historyInfo.setTextSize(15); historyInfo.setTextColor(0xFF000000);
+        root.addView(historyInfo);
+        ListView lv = new ListView(this);
+        historyAdapter = new android.widget.BaseAdapter() {
+            public int getCount() { return historyWorks.size(); }
+            public Object getItem(int p) { return historyWorks.get(p); }
+            public long getItemId(int p) { return p; }
+            public View getView(int pos, View convert, android.view.ViewGroup parent) {
+                Work w = historyWorks.get(pos);
+                TextView tv = new TextView(MainActivity.this);
+                StringBuilder t = new StringBuilder(historyFavs.get(pos) ? "★ " : "　 ").append(w.title);
+                StringBuilder a = new StringBuilder();
+                if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
+                if (!w.site.isEmpty()) a.append(w.site);
+                if (!w.genre.isEmpty()) a.append(" ・ ").append(w.genre);
+                if (a.length() > 0) t.append("\n").append(a);
+                tv.setText(t.toString());
+                tv.setTextColor(0xFF000000); tv.setTextSize(15);
+                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                tv.setBackgroundColor(0xFFFFFFFF);
+                return tv;
+            }
+        };
+        lv.setAdapter(historyAdapter);
+        styleList(lv);
+        lv.setOnItemClickListener((p, v, pos, id) -> {
+            if (pos < historyWorks.size()) showHistoryItemDialog(historyWorks.get(pos), historyFavs.get(pos));
+        });
+        root.addView(lv, new LinearLayout.LayoutParams(-1, 0, 1));
+        return root;
+    }
+
+    private void reloadHistory() {
+        new Thread(() -> {
+            final List<Work> ws = new ArrayList<>();
+            final List<Boolean> fs = new ArrayList<>();
+            try {
+                org.json.JSONArray h = loadHistory();
+                for (int i = h.length() - 1; i >= 0; i--) {
+                    org.json.JSONObject o = h.getJSONObject(i);
+                    Work w = new Work();
+                    w.title = o.optString("title"); w.author = o.optString("author");
+                    w.site = o.optString("site"); w.url = o.optString("url");
+                    w.key = o.optString("key"); w.tags = o.optString("tags");
+                    w.genre = o.optString("genre"); w.story = o.optString("story");
+                    w.episodes = o.optInt("episodes");
+                    ws.add(w); fs.add(o.optBoolean("fav", false));
+                }
+            } catch (Exception ignored) {}
+            runOnUiThread(() -> {
+                historyWorks.clear(); historyWorks.addAll(ws);
+                historyFavs.clear(); historyFavs.addAll(fs);
+                historyAdapter.notifyDataSetChanged();
+                int fav = 0; for (Boolean b : fs) if (b) fav++;
+                historyInfo.setText("履歴 " + ws.size() + "件（★お気に入り " + fav + "件）\n履歴の作品は検索・おすすめに出ません。EPUB化したい時はタップしてください");
+            });
+        }).start();
+    }
+
+    private void setHistoryFav(String key, boolean fav) {
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optString("key").equals(key)) { o.put("fav", fav); break; }
+            }
+            saveHistory(h);
+        } catch (Exception ignored) {}
+    }
+
+    /** 履歴の作品メニュー: EPUB化への逃げ道＋★切替＋取り消し */
+    private void showHistoryItemDialog(final Work w, final boolean fav) {
+        String[] items = {"EPUB化する（取り込み画面へ）",
+            fav ? "既読に変更する" : "★お気に入りに変更する", "登録を取り消す"};
+        new android.app.AlertDialog.Builder(this)
+            .setTitle(w.title)
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    urlInput.setText(w.url);
+                    showScreen(importScreen);
+                    setStatus("選択: " + w.title + "\n履歴にある作品ですが、そのままダウンロードできます");
+                } else if (which == 1) {
+                    setHistoryFav(w.key, !fav);
+                    reloadHistory();
+                    Toast.makeText(this, !fav ? "★お気に入りにしました" : "既読にしました", Toast.LENGTH_SHORT).show();
+                } else {
+                    removeHistory(w.key);
+                    reloadHistory();
+                    Toast.makeText(this, "履歴から消しました", Toast.LENGTH_SHORT).show();
+                }
+            }).show();
+    }
+
+    private View buildSettingsScreen() {
+        LinearLayout root = screenRoot();
+        root.addView(section("設定"));
+        root.addView(section("AI連携（任意）"));
+        aiProfileView = new TextView(this);
+        aiProfileView.setTextSize(14); aiProfileView.setTextColor(0xFF222222);
+        aiProfileView.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        aiProfileView.setPadding(dp(10), dp(8), dp(10), dp(8));
+        aiProfileView.setLayoutParams(lp(6, 4));
+        root.addView(aiProfileView);
+        Button aiProf = new Button(this);
+        aiProf.setText("AIで好みを抽出");
+        styleButton(aiProf);
+        aiProf.setLayoutParams(lp(6, 4));
+        aiProf.setOnClickListener(v -> runAiProfile());
+        root.addView(aiProf);
+        Button aiSearch = new Button(this);
+        aiSearch.setText("AI検索（おすすめをAIで並べ替え）");
+        styleButton(aiSearch);
+        aiSearch.setLayoutParams(lp(4, 4));
+        aiSearch.setOnClickListener(v -> runAiSearch());
+        root.addView(aiSearch);
+
+        root.addView(label("AIの種類（タップで切替）"));
+        aiProviderBtn = new Button(this);
+        aiProviderBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+        aiProviderBtn.setTextColor(0xFF000000);
+        aiProviderBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        aiProviderBtn.setTextSize(15); aiProviderBtn.setAllCaps(false);
+        aiProviderBtn.setMinHeight(dp(48));
+        aiProvider = prefs().getInt("aiProvider", 0);
+        aiProviderBtn.setText("AI: " + AI_PROVIDERS[aiProvider] + "  ▽");
+        aiProviderBtn.setOnClickListener(v -> {
+            aiProvider = (aiProvider + 1) % AI_PROVIDERS.length;
+            prefs().edit().putInt("aiProvider", aiProvider).apply();
+            aiProviderBtn.setText("AI: " + AI_PROVIDERS[aiProvider] + "  ▽");
+            aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
+        });
+        root.addView(aiProviderBtn);
+        root.addView(label("APIキー（この端末の中だけに保存されます）"));
+        aiKeyInput = new EditText(this);
+        aiKeyInput.setHint("APIキーを入力");
+        styleInput(aiKeyInput);
+        aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
+        root.addView(aiKeyInput);
+        Button saveKey = new Button(this);
+        saveKey.setText("APIキーを保存");
+        styleButton(saveKey);
+        saveKey.setLayoutParams(lp(4, 4));
+        saveKey.setOnClickListener(v -> {
+            prefs().edit().putString("aiKey" + aiProvider,
+                aiKeyInput.getText().toString().trim()).apply();
+            Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show();
+            refreshAiViews();
+        });
+        root.addView(saveKey);
+
+        root.addView(section("書庫"));
+        Button backfill = new Button(this);
+        backfill.setText("書庫の情報（タグ等）を取り直す");
+        styleButton(backfill);
+        backfill.setLayoutParams(lp(6, 4));
+        backfill.setOnClickListener(v -> backfillLibraryMeta());
+        root.addView(backfill);
+
+        TextView ver = new TextView(this);
+        try {
+            ver.setText("黒猫小説リーダー バージョン " + getPackageManager()
+                .getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Exception e) { ver.setText(""); }
+        ver.setTextSize(14); ver.setTextColor(0xFF000000);
+        ver.setPadding(0, dp(18), 0, 0);
+        root.addView(ver);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        return scroll;
     }
 
 
