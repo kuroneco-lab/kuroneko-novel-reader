@@ -83,6 +83,12 @@ public class MainActivity extends Activity {
     private int aiProvider = 0;
     private static final String[] AI_PROVIDERS = {"Gemini", "OpenAI", "Claude"};
     private ScrollView recScroll;
+    // ---- v4.3 さがす統合 ----
+    private View findScreen;
+    private ScrollView findScroll;
+    private LinearLayout searchPanel, recPanel;
+    private Button[] modeBtns;
+    private boolean findModeRec = false;
     // ---- v4.1 ----
     private android.widget.BaseAdapter historyAdapter;
     private final List<Work> historyWorks = new ArrayList<>();
@@ -383,6 +389,7 @@ public class MainActivity extends Activity {
         topScreen = buildTopScreen();
         importScreen = buildImportScreen();
         recommendScreen = buildRecommendScreen();
+        findScreen = buildFindScreen();
         historyScreen = buildHistoryScreen();
         settingsScreen = buildSettingsScreen();
         libraryScreen = buildLibraryScreen();
@@ -401,15 +408,15 @@ public class MainActivity extends Activity {
         screenContainer.removeAllViews();
         screenContainer.addView(v, new android.widget.FrameLayout.LayoutParams(-1, -1));
         if (bottomBtns != null) {
-            View[] screens = {topScreen, importScreen, recommendScreen, historyScreen, libraryScreen, settingsScreen};
-            for (int i = 0; i < 6; i++) {
+            View[] screens = {topScreen, findScreen, historyScreen, libraryScreen, settingsScreen};
+            for (int i = 0; i < 5; i++) {
                 boolean sel = screens[i] == v;
                 bottomBtns[i].setBackgroundColor(sel ? 0xFFFFFFFF : 0xFF000000);
                 bottomBtns[i].setTextColor(sel ? 0xFF000000 : 0xFFFFFFFF);
             }
         }
         if (v == libraryScreen) refreshList();
-        if (v == recommendScreen) onShowRecommend();
+        if (v == findScreen && findModeRec) onShowRecommend();
         if (v == historyScreen) reloadHistory();
     }
 
@@ -425,19 +432,18 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(0xFF000000);
         bar.setPadding(dp(4), dp(4), dp(4), dp(4));
-        String[] labels = {"トップ", "取り込み", "おすすめ", "履歴", "書庫", "設定"};
-        bottomBtns = new Button[6];
-        for (int i = 0; i < 6; i++) {
+        String[] labels = {"トップ", "さがす", "履歴", "書庫", "設定"};
+        bottomBtns = new Button[5];
+        for (int i = 0; i < 5; i++) {
             Button btn = new Button(this);
             btn.setText(labels[i]);
-            btn.setTextSize(13);
+            btn.setTextSize(14);
             btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             btn.setAllCaps(false);
             final int idx = i;
             btn.setOnClickListener(v -> showScreen(
-                idx == 0 ? topScreen : idx == 1 ? importScreen
-                : idx == 2 ? recommendScreen : idx == 3 ? historyScreen
-                : idx == 4 ? libraryScreen : settingsScreen));
+                idx == 0 ? topScreen : idx == 1 ? findScreen
+                : idx == 2 ? historyScreen : idx == 3 ? libraryScreen : settingsScreen));
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -1, 1);
             lp2.leftMargin = dp(2); lp2.rightMargin = dp(2);
             bar.addView(btn, lp2);
@@ -513,12 +519,12 @@ public class MainActivity extends Activity {
         desc.setLayoutParams(lp(4, 16));
         root.addView(desc);
 
-        Button importBtn = menuButton("小説取り込み", "検索してダウンロード");
-        importBtn.setOnClickListener(v -> showScreen(importScreen));
+        Button importBtn = menuButton("さがす", "キーワード検索／おすすめ");
+        importBtn.setOnClickListener(v -> { setFindMode(false); showScreen(findScreen); });
         root.addView(importBtn);
 
         Button recBtn = menuButton("おすすめ", "好みを学習して探す");
-        recBtn.setOnClickListener(v -> showScreen(recommendScreen));
+        recBtn.setOnClickListener(v -> { setFindMode(true); showScreen(findScreen); });
         root.addView(recBtn);
 
         Button libraryBtn = menuButton("書庫", "保存済みEPUBを読む");
@@ -1105,8 +1111,8 @@ public class MainActivity extends Activity {
                     + "\n「ダウンロードした本を読む」か書庫から開けます");
                 runOnUiThread(() -> {
                     refreshList();
-                    if (importScroll != null)
-                        importScroll.post(() -> importScroll.smoothScrollBy(0, dp(220)));
+                    if (findScroll != null)
+                        findScroll.post(() -> findScroll.smoothScrollBy(0, dp(400)));
                     readBtn.setEnabled(true);
                     readBtn.setAlpha(1f);
                     readBtn.setText("読む：" + novel.title);
@@ -1136,8 +1142,8 @@ public class MainActivity extends Activity {
         Work w = resultWorks.get(pos);
         urlInput.setText(w.url);
         showDownloadTarget(w);
-        if (importScroll != null)
-            importScroll.post(() -> importScroll.smoothScrollBy(0, dp(260)));
+        if (findScroll != null)
+            findScroll.post(() -> findScroll.smoothScrollBy(0, dp(500)));
         setStatus("選択: " + w.title + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
     }
 
@@ -1156,8 +1162,8 @@ public class MainActivity extends Activity {
     private void selectRecResult(Work w) {
         urlInput.setText(w.url);
         showDownloadTarget(w);
-        showScreen(importScreen);
-        if (importScroll != null) importScroll.post(() -> importScroll.scrollTo(0, 0));
+        showScreen(findScreen);
+        if (findScroll != null) findScroll.post(() -> findScroll.scrollTo(0, 0));
         setStatus("選択: " + w.title + "\n「ダウンロードしてEPUB保存」を押してください（全話取得します）");
         Toast.makeText(this, "取り込み画面にURLを入れました", Toast.LENGTH_SHORT).show();
     }
@@ -1740,6 +1746,81 @@ public class MainActivity extends Activity {
     }
 
     // ---- おすすめ画面 ----
+    /** 取り込み画面とおすすめ画面の中身を組み替えて「さがす」画面を作る */
+    private View buildFindScreen() {
+        LinearLayout importRoot = (LinearLayout) ((ScrollView) importScreen).getChildAt(0);
+        LinearLayout recRoot = (LinearLayout) ((ScrollView) recommendScreen).getChildAt(0);
+        LinearLayout root = screenRoot();
+
+        // モード切替トグル
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setLayoutParams(lp(0, 8));
+        modeBtns = new Button[2];
+        String[] mlabels = {"キーワード検索", "おすすめ"};
+        for (int i = 0; i < 2; i++) {
+            Button b = new Button(this);
+            b.setText(mlabels[i]);
+            b.setTextSize(16);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(54));
+            final boolean rec = i == 1;
+            b.setOnClickListener(v -> { setFindMode(rec); if (rec) onShowRecommend(); });
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i == 0) mp.rightMargin = dp(4); else mp.leftMargin = dp(4);
+            modeRow.addView(b, mp);
+            modeBtns[i] = b;
+        }
+        root.addView(modeRow);
+
+        // 取り込み側: 先頭はダウンロード対象の黒帯
+        View targetBand = importRoot.getChildAt(0);
+        importRoot.removeViewAt(0);
+        root.addView(targetBand);
+        searchPanel = new LinearLayout(this);
+        searchPanel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout dlPanel = new LinearLayout(this);
+        dlPanel.setOrientation(LinearLayout.VERTICAL);
+        boolean dl = false;
+        while (importRoot.getChildCount() > 0) {
+            View ch = importRoot.getChildAt(0);
+            if (ch instanceof TextView && ((TextView) ch).getText().toString().startsWith("②")) dl = true;
+            importRoot.removeViewAt(0);
+            (dl ? dlPanel : searchPanel).addView(ch);
+        }
+        root.addView(searchPanel);
+        // おすすめ側: 中身を全部 recPanel へ
+        recPanel = new LinearLayout(this);
+        recPanel.setOrientation(LinearLayout.VERTICAL);
+        while (recRoot.getChildCount() > 0) {
+            View ch = recRoot.getChildAt(0);
+            recRoot.removeViewAt(0);
+            recPanel.addView(ch);
+        }
+        root.addView(recPanel);
+        root.addView(dlPanel);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        findScroll = scroll;
+        setFindMode(false);
+        return scroll;
+    }
+
+    private void setFindMode(boolean rec) {
+        findModeRec = rec;
+        if (searchPanel != null) searchPanel.setVisibility(rec ? View.GONE : View.VISIBLE);
+        if (recPanel != null) recPanel.setVisibility(rec ? View.VISIBLE : View.GONE);
+        if (modeBtns != null) for (int i = 0; i < 2; i++) {
+            boolean sel = (i == 1) == rec;
+            modeBtns[i].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+            modeBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+        }
+        if (findScroll != null) findScroll.post(() -> findScroll.scrollTo(0, 0));
+    }
+
     private View buildRecommendScreen() {
         LinearLayout root = screenRoot();
         root.addView(section("おすすめ（好みを学習して探す）"));
@@ -2454,8 +2535,8 @@ public class MainActivity extends Activity {
                 if (which == 0) {
                     urlInput.setText(w.url);
                     showDownloadTarget(w);
-                    showScreen(importScreen);
-                    if (importScroll != null) importScroll.post(() -> importScroll.scrollTo(0, 0));
+                    showScreen(findScreen);
+                    if (findScroll != null) findScroll.post(() -> findScroll.scrollTo(0, 0));
                     setStatus("選択: " + w.title + "\n履歴にある作品ですが、そのままダウンロードできます");
                 } else if (which == 1) {
                     setHistoryFav(w.key, !fav);
