@@ -1198,6 +1198,50 @@ public class MainActivity extends Activity {
     }
 
     /** 書庫の本のメタデータ（サイドカー）から Work を作る。保存済み情報を優先し、無ければ長押し時に取得される */
+    /** EPUBのタイトルページ（OEBPS/titlepage.xhtml）の文字列を返す。読めなければ空 */
+    private String titlePageText(File epub) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(epub)) {
+            java.util.zip.ZipEntry tp = zip.getEntry("OEBPS/titlepage.xhtml");
+            if (tp == null) return "";
+            try (InputStream in = zip.getInputStream(tp)) {
+                return new String(readAll(in), StandardCharsets.UTF_8);
+            }
+        } catch (Exception e) { return ""; }
+    }
+
+    /** 既存EPUBに記録された出典URL（サイドカー優先、無ければタイトルページから） */
+    private String storedUrl(File f) {
+        File meta = new File(f.getParentFile(), f.getName() + ".json");
+        try {
+            if (meta.exists()) {
+                String json = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8);
+                String u = new org.json.JSONObject(json).optString("url", "");
+                if (!u.isEmpty()) return u;
+            }
+        } catch (Exception ignored) {}
+        Matcher m = Pattern.compile("https?://(?:ncode|novel18)\\.syosetu\\.com/[^\\s<\"']+|https?://kakuyomu\\.jp/works/\\d+")
+            .matcher(titlePageText(f));
+        return m.find() ? m.group() : "";
+    }
+
+    /** サイドカーが無い本向けに、EPUBのタイトルページから出典URL・作者・サイトを復元する */
+    private void fillFromTitlePage(Work w, File f) {
+        String text = titlePageText(f);
+        if (text.isEmpty()) return;
+        if (w.url.isEmpty()) {
+            Matcher m = Pattern.compile("https?://(?:ncode|novel18)\\.syosetu\\.com/[^\\s<\"']+|https?://kakuyomu\\.jp/works/\\d+").matcher(text);
+            if (m.find()) { w.url = m.group(); w.key = workKey(w.url); }
+        }
+        if (w.author.isEmpty()) {
+            String a = firstGroup(text, "<p class=\"bookauthor\">([^<]+)</p>", "");
+            if (!a.isEmpty()) w.author = unescape(a);
+        }
+        if (w.site.isEmpty()) {
+            if (w.url.contains("kakuyomu")) w.site = "カクヨム";
+            else if (w.url.contains("syosetu")) w.site = "なろう";
+        }
+    }
+
     private Work metaWork(File f) {
         Work w = new Work();
         w.inLib = true; w.libFile = f;
@@ -1214,6 +1258,7 @@ public class MainActivity extends Activity {
                 w.story = o.optString("story"); w.episodes = (int) o.optLong("episodes", 0);
             }
         } catch (Exception ignored) {}
+        if (w.url.isEmpty() || w.author.isEmpty()) fillFromTitlePage(w, f);
         return w;
     }
 
@@ -1230,6 +1275,15 @@ public class MainActivity extends Activity {
 
     private void refreshList() {
         new Thread(() -> {
+            // 相方のいない保存情報を掃除する（アプリ外でEPUBが消えた場合など）。書きかけの一時ファイルはダウンロード中でない時だけ
+            try {
+                File[] all = bookDir().listFiles();
+                if (all != null) for (File x : all) {
+                    String n = x.getName();
+                    if (n.endsWith(".epub.json") && !new File(bookDir(), n.substring(0, n.length() - 5)).exists()) x.delete();
+                    else if (n.endsWith(".epub.tmp") && !running) x.delete();
+                }
+            } catch (Exception ignored) {}
             File[] fs = bookDir().listFiles((d, n) -> n.toLowerCase().endsWith(".epub"));
             List<File> found = new ArrayList<>();
             List<String> labels = new ArrayList<>();
@@ -1371,6 +1425,11 @@ public class MainActivity extends Activity {
     }
 
     private void openBook(File f) {
+        if (f == null || !f.exists()) {
+            Toast.makeText(this, "ファイルが見つかりません（アプリの外で削除された可能性があります）", Toast.LENGTH_LONG).show();
+            refreshList();
+            return;
+        }
         try {
             Uri uri = new Uri.Builder().scheme("content").authority(getPackageName()+".provider").appendPath(f.getName()).build();
             Intent i = new Intent(Intent.ACTION_VIEW);
@@ -1438,17 +1497,23 @@ public class MainActivity extends Activity {
                 File out = new File(bookDir(), base + "_" + stamp + ".epub");
                 File[] olds = bookDir().listFiles((d, n) ->
                     n.equals(base + ".epub") || (n.startsWith(base + "_") && n.endsWith(".epub")));
-                boolean existed = olds != null && olds.length > 0;
+                // 同じタイトルの別作品を消さないよう、出典URLが一致するものだけを旧版とみなす（確かめられないものは消さない）
+                List<File> sameWork = new ArrayList<>();
+                if (olds != null) for (File f : olds) {
+                    String u = storedUrl(f);
+                    if (!u.isEmpty() && workKey(u).equals(workKey(novel.sourceUrl))) sameWork.add(f);
+                }
+                boolean existed = !sameWork.isEmpty();
                 String oldCategory = null;
                 if (existed) {
-                    String c = loadAssignments().optString(olds[0].getName(), "");
+                    String c = loadAssignments().optString(sameWork.get(0).getName(), "");
                     if (categories.contains(c)) oldCategory = c;
                 }
                 File tmpOut = new File(bookDir(), base + ".epub.tmp");
                 writeEpub(novel, tmpOut);
                 if (!tmpOut.renameTo(out))
                     throw new Exception("EPUBの保存に失敗しました");
-                if (olds != null) for (File f : olds) {
+                for (File f : sameWork) {
                     f.delete();
                     new File(f.getAbsolutePath() + ".json").delete();
                 }
