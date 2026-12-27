@@ -772,7 +772,7 @@ public class MainActivity extends Activity {
         root.addView(helpText("AIを使うと、好みの分析とおすすめの並べ替えが賢くなります。使わなくても、他の機能は全部動きます。\n1. 「設定」タブでAIの種類を選びます（Geminiは無料枠があります。OpenAIとClaudeのAPIは有料です）\n2. 各社のサイトでAPIキーを発行し、貼り付けて「APIキー・モデルを保存」を押します。キーはこの端末の中だけに保存されます\n3. 「利用可能なモデルを取得（AIに聞く）」を押すと、今使えるモデルが一覧で出ます。太字の「（おすすめ）」が目安です\n・「AIで好みを抽出」: お気に入りから好みの傾向を文章にします\n・「AI検索」: おすすめの候補をAIが並べ替えます"));
 
         root.addView(section("困ったとき"));
-        root.addView(helpText("・ダウンロードが途中で止まる: BOOXの設定で、このアプリの「フリーズ」を解除し、電池の最適化を外してください\n・AIでエラーが出る: モデルが提供終了になっている可能性があります。「利用可能なモデルを取得」で、太字のおすすめに切り替えてください\n・本の組版が古いまま: EPUBは保存した時点の内容です。新しい表示で読み直したいときは、もう一度ダウンロードしてください\n・「…」や「――」が横向きに見える: 古い変換で保存されたEPUBです。もう一度ダウンロードすると、縦書き用の字形で保存し直されます\n・アプリの更新は必ず「上書きインストール」で。アンインストールすると、保存した本が消えてしまいます"));
+        root.addView(helpText("・ダウンロードが途中で止まる: BOOXの設定で、このアプリの「フリーズ」を解除し、電池の最適化を外してください\n・AIでエラーが出る: モデルが提供終了になっている可能性があります。「利用可能なモデルを取得」で、太字のおすすめに切り替えてください\n・本の組版が古いまま: EPUBは保存した時点の内容です。新しい表示で読み直したいときは、もう一度ダウンロードしてください\n・「…」「――」「＜＞」が横向きに見える: 古い変換で保存されたEPUBです。もう一度ダウンロードすると、縦書き用の字形で保存し直されます\n・アプリの更新は必ず「上書きインストール」で。アンインストールすると、保存した本が消えてしまいます"));
 
         Button back2 = new Button(this);
         back2.setText("← トップへ戻る");
@@ -2039,6 +2039,8 @@ public class MainActivity extends Activity {
         h = h.replaceAll("<p>(?=[「『（【])",
             "<p style=\"text-indent:0;margin:0;padding:0;\">");
         h = h.replace("<p>", "<p style=\"text-indent:1em;margin:0;padding:0;\">");
+        // 本文中の半角 < > は実体参照で届くので、縦書き用の字形に置き換える（全角＜＞は fullwidthDigits 側で変換）
+        h = h.replace("&lt;", "\uFE3F").replace("&gt;", "\uFE40");
         // 縦書きで横向きのまま表示されてしまう記号を、縦書き用の字形に置き換える（NeoReaderが回転してくれないため）
         h = h.replace('\u2026', '\uFE19').replace('\u2015', '\uFE31').replace('\u2014', '\uFE31')
              .replace('\u2022', '\u30FB').replace('\uFF71', '\u30FB');
@@ -2049,8 +2051,13 @@ public class MainActivity extends Activity {
     private String fullwidthDigits(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(s.length());
-        for (char c : s.toCharArray())
-            sb.append(c >= '0' && c <= '9' ? (char) ('０' + (c - '0')) : c);
+        for (char c : s.toCharArray()) {
+            if (c >= '0' && c <= '9') sb.append((char) ('０' + (c - '0')));
+            // ＜＞は縦書きで回転しないので、縦書き用の字形に置き換える（タイトルページ・目次・本文の共通経路）
+            else if (c == '＜') sb.append('\uFE3F');
+            else if (c == '＞') sb.append('\uFE40');
+            else sb.append(c);
+        }
         return sb.toString();
     }
 
