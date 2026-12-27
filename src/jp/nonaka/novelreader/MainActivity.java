@@ -80,6 +80,8 @@ public class MainActivity extends Activity {
     private Button topLastBtn;
     private File topLastFile;
     private android.widget.ProgressBar dlProgress;
+    private volatile boolean dlCancel = false;
+    private Button cancelBtn;
     private final List<Work> recWorks = new ArrayList<>();
     private TextView recInfo, recProfileView, aiProfileView, recStatus;
     private LinearLayout tagBox;
@@ -613,7 +615,7 @@ public class MainActivity extends Activity {
         }
         int hist = 0;
         try { hist = loadHistory().length(); } catch (Exception ignored) {}
-        topStats.setText("書庫 " + books + "冊 ・ お気に入り " + fav + "冊 ・ 読書履歴 " + hist + "件");
+        topStats.setText("書庫 " + books + "冊 ・ 読書履歴 " + hist + "件 ・ お気に入り " + fav + "件");
         topLastFile = latest;
         if (topLastBtn != null) {
             if (latest != null) {
@@ -766,7 +768,7 @@ public class MainActivity extends Activity {
         styleList(listView);
         listView.setOnItemClickListener((p, v, pos, id) -> { if (pos < books.size()) openBook(books.get(pos)); });
         listView.setOnItemLongClickListener((p, v, pos, id) -> {
-            if (pos < books.size()) showMoveDialog(books.get(pos));
+            if (pos < books.size()) showBookLongMenu(books.get(pos));
             return true;
         });
         root.addView(listView, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -818,7 +820,7 @@ public class MainActivity extends Activity {
         searchRow.setLayoutParams(lp(2, 8));
         root.addView(searchRow);
 
-        root.addView(label("検索結果（タップで選択／★＝お気に入り登録／既読＝読んだ）"));
+        root.addView(label("検索結果（タップで選択／長押しで書籍情報）"));
         resultView = new ListView(this);
         resultAdapter = new WorkAdapter(resultWorks, true);
         resultView.setAdapter(resultAdapter);
@@ -851,6 +853,22 @@ public class MainActivity extends Activity {
         dl.setLayoutParams(lp(8, 4));
         dl.setOnClickListener(v -> startDownload());
         root.addView(dl);
+
+        cancelBtn = new Button(this);
+        cancelBtn.setText("ダウンロード中止");
+        cancelBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+        cancelBtn.setTextColor(0xFF000000);
+        cancelBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        cancelBtn.setTextSize(16); cancelBtn.setAllCaps(false);
+        cancelBtn.setMinHeight(dp(52));
+        cancelBtn.setLayoutParams(lp(4, 4));
+        cancelBtn.setVisibility(View.GONE);
+        cancelBtn.setOnClickListener(v -> {
+            dlCancel = true;
+            cancelBtn.setEnabled(false);
+            setStatus("中止しています…（いま取得中の話が終わると止まります）");
+        });
+        root.addView(cancelBtn);
 
         readBtn = new Button(this);
         readBtn.setText("ダウンロードした本を読む");
@@ -1062,6 +1080,36 @@ public class MainActivity extends Activity {
             .show();
     }
 
+    /** 書庫の長押しメニュー: 書籍情報／カテゴリ移動 */
+    private void showBookLongMenu(final File f) {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle(bookLabel(f))
+            .setItems(new String[]{"書籍情報を見る", "カテゴリへ移動"}, (d, which) -> {
+                if (which == 0) showWorkInfo(metaWork(f));
+                else showMoveDialog(f);
+            }).show();
+    }
+
+    /** 書庫の本のメタデータ（サイドカー）から Work を作る。保存済み情報を優先し、無ければ長押し時に取得される */
+    private Work metaWork(File f) {
+        Work w = new Work();
+        w.inLib = true; w.libFile = f;
+        w.title = f.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
+        File meta = new File(f.getParentFile(), f.getName() + ".json");
+        try {
+            if (meta.exists()) {
+                String json = new String(java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8);
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                if (!o.optString("title").isEmpty()) w.title = o.optString("title");
+                w.author = o.optString("author"); w.site = o.optString("site");
+                w.url = o.optString("url"); w.key = workKey(w.url);
+                w.tags = o.optString("tags"); w.genre = o.optString("genre");
+                w.story = o.optString("story"); w.episodes = (int) o.optLong("episodes", 0);
+            }
+        } catch (Exception ignored) {}
+        return w;
+    }
+
     private void showMoveDialog(File f) {
         String[] items = categories.toArray(new String[0]);
         new android.app.AlertDialog.Builder(this)
@@ -1259,6 +1307,8 @@ public class MainActivity extends Activity {
         if (url.isEmpty()) { Toast.makeText(this, "URLを入力してください", Toast.LENGTH_SHORT).show(); return; }
         final int maxEp = 0; // 常に全話取得
         running = true;
+        dlCancel = false;
+        runOnUiThread(() -> { if (cancelBtn != null) { cancelBtn.setVisibility(View.VISIBLE); cancelBtn.setEnabled(true); } });
         // ダウンロード中は画面を消さず、BOOXのフリーズ対象になりにくくする
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try {
@@ -1320,6 +1370,7 @@ public class MainActivity extends Activity {
                 setStatus("失敗: " + e.getMessage());
             } finally {
                 hideProgress();
+                runOnUiThread(() -> { if (cancelBtn != null) cancelBtn.setVisibility(View.GONE); });
                 running = false;
                 runOnUiThread(() -> getWindow().clearFlags(
                     android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
@@ -1384,15 +1435,17 @@ public class MainActivity extends Activity {
         if (!w.tags.isEmpty()) sb.append("タグ: ").append(w.tags).append("\n");
         if (!w.story.isEmpty()) sb.append("\nあらすじ:\n").append(w.story);
         if (sb.length() == 0) sb.append("情報がありません");
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
             .setTitle(w.title)
             .setMessage(sb.toString())
-            .setPositiveButton("閉じる", null)
-            .setNeutralButton("選択する", (d, which) -> {
+            .setPositiveButton("閉じる", null);
+        if (!w.inLib && !w.url.isEmpty()) {
+            b.setNeutralButton("選択する", (d, which) -> {
                 if (resultWorks.contains(w)) selectSearchResult(resultWorks.indexOf(w));
                 else selectRecResult(w);
-            })
-            .show();
+            });
+        }
+        b.show();
     }
 
     private void selectRecResult(Work w) {
@@ -1592,6 +1645,7 @@ public class MainActivity extends Activity {
             i++;
             setStatus("取得中 " + i + " / " + nums.size() + " 話");
             setProgress(i, nums.size());
+            if (dlCancel) throw new Exception("ダウンロードを中止しました");
             String page = fetch(host + "/" + ncode + "/" + num + "/");
             Episode ep = new Episode();
             ep.title = stripTags(firstGroup(page, "p-novel__title[^>]*>(.*?)</", "第" + num + "話")).trim();
@@ -1645,6 +1699,7 @@ public class MainActivity extends Activity {
             i++;
             setStatus("取得中 " + i + " / " + ids.size() + " 話");
             setProgress(i, ids.size());
+            if (dlCancel) throw new Exception("ダウンロードを中止しました");
             String page = fetch("https://kakuyomu.jp/works/" + workId + "/episodes/" + id);
             Episode ep = new Episode();
             ep.title = stripTags(firstGroup(page, "widget-episodeTitle[^>]*>(.*?)</", "第" + i + "話")).trim();
@@ -2135,6 +2190,7 @@ public class MainActivity extends Activity {
         lv.setAdapter(recAdapter);
         styleList(lv);
         framedScroll(lv);
+        root.addView(label("おすすめ一覧（タップで選択／長押しで書籍情報）"));
         root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
 
         TextView aiNote = new TextView(this);
@@ -2752,6 +2808,8 @@ public class MainActivity extends Activity {
                     }
                 });
                 row.addView(icon);
+                row.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
+                tv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
                 return row;
             }
         };
@@ -2795,6 +2853,9 @@ public class MainActivity extends Activity {
                     w.genre = o.optString("genre"); w.story = o.optString("story");
                     w.episodes = o.optInt("episodes");
                     if (libMap.containsKey(w.key)) { w.inLib = true; w.libFile = libMap.get(w.key); }
+                    if (w.title.trim().isEmpty() && w.libFile != null)
+                        w.title = w.libFile.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
+                    if (w.title.trim().isEmpty() && w.url.isEmpty()) continue;
                     seenKeys.add(w.key);
                     ws.add(w); fs.add(o.optBoolean("fav", false));
                 }
@@ -2810,6 +2871,9 @@ public class MainActivity extends Activity {
                 w.genre = o.optString("genre"); w.story = o.optString("story");
                 w.episodes = (int) o.optLong("episodes", 0);
                 w.inLib = true; w.libFile = libMap.get(e.getKey());
+                if (w.title.trim().isEmpty())
+                    w.title = w.libFile.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
+                if (w.title.trim().isEmpty()) continue;
                 ws.add(w); fs.add("お気に入り".equals(categoryOf(w.libFile)));
             }
             runOnUiThread(() -> {
