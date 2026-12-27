@@ -804,11 +804,28 @@ public class MainActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setBackgroundColor(0xFFFFFFFF);
                 row.setPadding(dp(6), dp(4), dp(6), dp(4));
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                // 行の高さをそろえる（タイトル最大2行＋属性最大2行）
+                String lbl = bookLabels.get(pos);
+                int nl = lbl.indexOf('\n');
+                String ttl = nl >= 0 ? lbl.substring(0, nl) : lbl;
+                String atr = nl >= 0 ? lbl.substring(nl + 1) : "";
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setPadding(dp(6), dp(6), dp(6), dp(6));
                 TextView tv = new TextView(MainActivity.this);
-                tv.setText(bookLabels.get(pos));
+                tv.setText(ttl);
                 tv.setTextColor(0xFF000000); tv.setTextSize(16);
-                tv.setPadding(dp(6), dp(6), dp(6), dp(6));
-                row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                tv.setMinLines(2); tv.setMaxLines(2);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col.addView(tv);
+                TextView av = new TextView(MainActivity.this);
+                av.setText(atr);
+                av.setTextColor(0xFF000000); av.setTextSize(14);
+                av.setMinLines(2); av.setMaxLines(2);
+                av.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col.addView(av);
+                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
                 if (pos < books.size()) {
                     final File f = books.get(pos);
                     final boolean fav = "お気に入り".equals(categoryOf(f));
@@ -840,6 +857,14 @@ public class MainActivity extends Activity {
                         refreshList();
                     });
                     row.addView(star);
+                    Button read = new Button(MainActivity.this);
+                    read.setText("📖");
+                    read.setTextSize(24); read.setTextColor(0xFF000000);
+                    read.setBackgroundColor(0x00000000);
+                    read.setMinWidth(dp(56)); read.setMinHeight(dp(56));
+                    read.setPadding(0, 0, 0, 0);
+                    read.setOnClickListener(v -> openBook(f));
+                    row.addView(read);
                 }
                 return row;
             }
@@ -848,7 +873,7 @@ public class MainActivity extends Activity {
         styleList(listView);
         listView.setOnItemClickListener((p, v, pos, id) -> { if (pos < books.size()) openBook(books.get(pos)); });
         listView.setOnItemLongClickListener((p, v, pos, id) -> {
-            if (pos < books.size()) showBookLongMenu(books.get(pos));
+            if (pos < books.size()) showWorkInfo(metaWork(books.get(pos)));
             return true;
         });
         root.addView(listView, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1229,7 +1254,7 @@ public class MainActivity extends Activity {
 
     /** 書庫の1行表示: タイトル + 属性（作者・サイト・話数・推定ページ数・サイズ・保存日） */
     private String bookLabel(File f) {
-        String title = f.getName().replaceAll("(?i)\\.epub$", "");
+        String title = f.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
         String author = "", site = "";
         long episodes = 0, chars = 0;
         File meta = new File(f.getParentFile(), f.getName() + ".json");
@@ -1239,6 +1264,7 @@ public class MainActivity extends Activity {
                 org.json.JSONObject o = new org.json.JSONObject(json);
                 author = o.optString("author", "");
                 site = o.optString("site", "");
+                if (!o.optString("title", "").isEmpty()) title = o.optString("title");
                 episodes = o.optLong("episodes", 0);
                 chars = o.optLong("chars", 0);
             }
@@ -1552,6 +1578,9 @@ public class MainActivity extends Activity {
                 if (resultWorks.contains(w)) selectSearchResult(resultWorks.indexOf(w));
                 else selectRecResult(w);
             });
+        }
+        if (w.libFile != null) {
+            b.setNegativeButton("カテゴリへ移動", (d, which) -> showMoveDialog(w.libFile));
         }
         b.show();
     }
@@ -2505,6 +2534,26 @@ public class MainActivity extends Activity {
     }
 
     /** おすすめ候補を集めてスコア順に並べる（ハイブリッド更新の本体） */
+    /** カクヨム候補のタグ・作者・話数を作品ページから補う（おすすめの採点をなろうと対等にするため） */
+    private void enrichKakuyomuMeta(Work w) throws Exception {
+        String workId = w.key.startsWith("kakuyomu:") ? w.key.substring(9) : "";
+        String page = fetch(w.url);
+        fillKakuyomuMeta(w, page, workId);
+        String authorId = firstGroup(page, "\"author\":\\{\"__ref\":\"UserAccount:(\\d+)\"", "");
+        if (!authorId.isEmpty()) {
+            String name = firstGroup(page,
+                "\"UserAccount:" + authorId + "\":\\{[^}]*\"name\":\"([^\"]+)\"", "");
+            if (!name.isEmpty()) {
+                try { w.author = new org.json.JSONObject("{\"n\":\"" + name + "\"}").optString("n", name); }
+                catch (Exception e) { w.author = name; }
+            }
+        }
+        Matcher em = Pattern.compile("\"Episode:(\\d+)\":\\{\"__typename\":\"Episode\"").matcher(page);
+        java.util.Set<String> seenEp = new java.util.HashSet<>();
+        while (em.find()) seenEp.add(em.group(1));
+        if (!seenEp.isEmpty()) w.episodes = seenEp.size();
+    }
+
     private void updateRecommend(boolean manual) {
         if (recRunning) { if (manual) Toast.makeText(this, "更新中です", Toast.LENGTH_SHORT).show(); return; }
         recRunning = true;
@@ -2553,6 +2602,32 @@ public class MainActivity extends Activity {
                         }
                     } catch (Exception ignored) {}
                 }
+                // カクヨムでもお気に入り作者を探す（候補に入れ、情報取得後に作者が一致すれば採点時に加点）
+                java.util.Set<String> kakuAuthorCand = new java.util.HashSet<>();
+                for (String author : p.favAuthors) {
+                    try {
+                        int added = 0;
+                        for (Work w : searchKakuyomu(author, 0, 0, recStatusIdx)) {
+                            if (hist.contains(w.key)) continue;
+                            if (cand.putIfAbsent(w.key, w) == null) kakuAuthorCand.add(w.key);
+                            if (++added >= 10) break;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                // カクヨム候補はタグ・作者・話数が空なので、作品ページから補って対等にする（最大20件）
+                List<Work> kaku = new ArrayList<>();
+                for (Work w : cand.values())
+                    if ("カクヨム".equals(w.site) && w.tags.isEmpty()) kaku.add(w);
+                kaku.sort((a, b) -> {
+                    boolean aa = kakuAuthorCand.contains(a.key), bb = kakuAuthorCand.contains(b.key);
+                    if (aa != bb) return aa ? -1 : 1;
+                    return Integer.compare(scores.getOrDefault(b.key, 0), scores.getOrDefault(a.key, 0));
+                });
+                int enrichMax = Math.min(kaku.size(), 20);
+                for (int i = 0; i < enrichMax; i++) {
+                    try { enrichKakuyomuMeta(kaku.get(i)); } catch (Exception ignored) {}
+                    if (enrichMax > 1) setRecStatus("おすすめを探しています…（カクヨムの情報を取得中 " + (i + 1) + "/" + enrichMax + "）");
+                }
                 java.util.Set<String> ex = excludedTags();
                 List<Work> list = new ArrayList<>();
                 for (Work w : cand.values()) {
@@ -2564,9 +2639,16 @@ public class MainActivity extends Activity {
                     }
                     if (sc < 0) continue;
                     if (!w.genre.isEmpty()) sc += p.genreW.getOrDefault(w.genre, 0);
+                    java.util.Set<String> rs = new java.util.LinkedHashSet<>();
+                    java.util.Set<String> baseWhy = why.get(w.key);
+                    if (baseWhy != null) rs.addAll(baseWhy);
+                    // カクヨムは作者検索の加点が付かないので、情報取得後のここで判定する
+                    if ("カクヨム".equals(w.site) && !w.author.isEmpty() && p.favAuthors.contains(w.author)) {
+                        sc += 10;
+                        rs.add("お気に入りの作者");
+                    }
                     w.score = sc;
-                    java.util.Set<String> rs = why.get(w.key);
-                    w.reason = rs == null ? "" : String.join("、", rs) + "が一致";
+                    w.reason = rs.isEmpty() ? "" : String.join("、", rs) + "が一致";
                     list.add(w);
                 }
                 list.sort((a, b) -> a.score != b.score
@@ -3085,17 +3167,28 @@ public class MainActivity extends Activity {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setBackgroundColor(0xFFFFFFFF);
                 row.setPadding(dp(6), dp(4), dp(6), dp(4));
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                // 行の高さをそろえる（タイトル最大2行＋作者1行）
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setPadding(dp(6), dp(6), dp(6), dp(6));
                 TextView tv = new TextView(MainActivity.this);
-                StringBuilder t = new StringBuilder(w.title);
+                tv.setText(w.title);
+                tv.setTextColor(0xFF000000); tv.setTextSize(15);
+                tv.setMinLines(2); tv.setMaxLines(2);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col.addView(tv);
+                TextView av = new TextView(MainActivity.this);
                 StringBuilder a = new StringBuilder();
                 if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
                 if (!w.site.isEmpty()) a.append(w.site);
                 if (!w.genre.isEmpty()) a.append(" ・ ").append(w.genre);
-                if (a.length() > 0) t.append("\n").append(a);
-                tv.setText(t.toString());
-                tv.setTextColor(0xFF000000); tv.setTextSize(15);
-                tv.setPadding(dp(6), dp(6), dp(6), dp(6));
-                row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                av.setText(a.toString());
+                av.setTextColor(0xFF000000); av.setTextSize(15);
+                av.setSingleLine(true);
+                av.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col.addView(av);
+                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
                 Button star = new Button(MainActivity.this);
                 star.setText(w.fav ? "★" : "☆");
                 star.setTextSize(28); star.setTextColor(0xFF000000);
@@ -3127,6 +3220,7 @@ public class MainActivity extends Activity {
                 row.addView(icon);
                 row.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
                 tv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
+                av.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
                 return row;
             }
         };
