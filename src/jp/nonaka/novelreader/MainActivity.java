@@ -109,9 +109,10 @@ public class MainActivity extends Activity {
     private TextView historyInfo;
 
     // ---- v4.2 ----
-    private int histFavFilter = 0; // 0すべて 1★ 2既読
-    private String histGenreFilter = "";
+    private int histStatusFilter = -1; // v2.2: -1すべて 0..5=状態 6=アニメ 7=お気に入り
+    private String histCatFilter = null; // v2.2: null=すべて ""=未分類 それ以外=カテゴリ名
     private LinearLayout histFavBar, histGenreBar;
+    private LinearLayout ngWordsBar, ngOkBar; // v2.2: 設定の除外カテゴリ節
     private final List<Work> histAllWorks = new ArrayList<>();
     private final List<Boolean> histAllFavs = new ArrayList<>();
     private final List<String> bookLabels = new ArrayList<>();
@@ -309,6 +310,11 @@ public class MainActivity extends Activity {
         int episodes = 0, score = 0, aiScore = -1;
         String reason = "";
         boolean fav = false;
+        // v2.2: 読書一覧の状態（0未読 1予定 2読書中 3既読 4中断 5対象外）・アニメ視聴・一覧カテゴリ・既読経験
+        int status = 0;
+        boolean anime = false;
+        String cat = "";
+        boolean everRead = false;
         boolean inLib = false;
         File libFile = null;
     }
@@ -349,15 +355,8 @@ public class MainActivity extends Activity {
             rv.setTextSize(13); rv.setTextColor(cSub());
             rv.setMinLines(1); rv.setMaxLines(1);
             rv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            View.OnClickListener rowClick = v -> {
-                if (searchList) selectSearchResult(items.indexOf(w));
-                else selectRecResult(w);
-            };
+            // v2.2: 行タップでは何もしない（長押し=書籍情報のみ）
             View.OnLongClickListener rowLong = v -> { showWorkInfo(w); return true; };
-            tv.setOnClickListener(rowClick);
-            av.setOnClickListener(rowClick);
-            rv.setOnClickListener(rowClick);
-            row.setOnClickListener(rowClick);
             tv.setOnLongClickListener(rowLong);
             av.setOnLongClickListener(rowLong);
             rv.setOnLongClickListener(rowLong);
@@ -366,11 +365,42 @@ public class MainActivity extends Activity {
             col.addView(tv, new LinearLayout.LayoutParams(-1, -2));
             col.addView(av, new LinearLayout.LayoutParams(-1, -2));
             col.addView(rv, new LinearLayout.LayoutParams(-1, -2));
+            // v2.2: フラグ行（状態ピル／アニメピル）。付けると読書一覧に登録され、このリストから外れる
+            LinearLayout flags = new LinearLayout(MainActivity.this);
+            flags.setOrientation(LinearLayout.HORIZONTAL);
+            flags.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+            flp.topMargin = dp(4);
+            flags.setLayoutParams(flp);
+            final WorkAdapter self = this;
+            Button stPill = flagPill(statusLabel(w), w.status != 0);
+            stPill.setOnClickListener(v -> showStatusChooser(w, () -> registerAndRemove(w, self)));
+            flags.addView(stPill);
+            Button anPill = flagPill("アニメ", w.anime);
+            anPill.setOnClickListener(v -> {
+                setHistoryAnime(w, true);
+                registerAndRemove(w, self);
+                Toast.makeText(MainActivity.this, "アニメ視聴で読書一覧に登録しました", Toast.LENGTH_SHORT).show();
+            });
+            flags.addView(anPill);
+            // v2.2: 「除外」ピル（1タップで対象外にして、次から表示しない）
+            Button ngPill = flagPill("除外", false);
+            ngPill.setOnClickListener(v -> {
+                setHistoryStatus(w, 5);
+                registerAndRemove(w, self);
+                Toast.makeText(MainActivity.this, "対象外にしました。次から表示しません", Toast.LENGTH_SHORT).show();
+            });
+            flags.addView(ngPill);
+            col.addView(flags);
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(starButton(w, this));
-            Button read = smallRowButton("既読");
-            read.setOnClickListener(v -> onWorkAction(w, false, this));
-            row.addView(read);
+            // v2.2: ↓ボタンでダウンロード対象にする（登録はしない）
+            Button dl = smallRowButton("↓");
+            dl.setOnClickListener(v -> {
+                if (searchList) selectSearchResult(items.indexOf(w));
+                else selectRecResult(w);
+            });
+            row.addView(dl);
             return row;
         }
     }
@@ -597,7 +627,7 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(cCard());
         bar.setPadding(dp(4), dp(6), dp(4), dp(6));
-        String[] labels = {"トップ", "さがす", "読書履歴", "書庫", "設定"};
+        String[] labels = {"トップ", "さがす", "読書一覧", "書庫", "設定"};
         bottomBtns = new Button[5];
         for (int i = 0; i < 5; i++) {
             Button btn = new Button(this);
@@ -696,7 +726,7 @@ public class MainActivity extends Activity {
         }
         int hist = 0;
         try { hist = loadHistory().length(); } catch (Exception ignored) {}
-        topStats.setText("書庫 " + books + "冊 ・ 読書履歴 " + hist + "件 ・ お気に入り " + fav + "件");
+        topStats.setText("書庫 " + books + "冊 ・ 読書一覧 " + hist + "件 ・ お気に入り " + fav + "件");
         topLastFile = latest;
         if (topLastBtn != null) {
             if (latest != null) {
@@ -743,7 +773,7 @@ public class MainActivity extends Activity {
         topStats.setLayoutParams(lp(0, 8));
         root.addView(topStats);
 
-        // 2列グリッド×2段（さがす／書庫／読書履歴／設定）
+        // 2列グリッド×2段（さがす／書庫／読書一覧／設定）
         // 「おすすめ」はさがす画面内と下部タブから開けるため、トップには置かない（野中さんの指示で削除）
         LinearLayout grow1 = gridRow();
         Button importBtn = gridButton("さがす", "検索／おすすめ");
@@ -757,7 +787,7 @@ public class MainActivity extends Activity {
         root.addView(grow1, rp1);
 
         LinearLayout grow2 = gridRow();
-        Button histBtn = gridButton("読書履歴", "読んだ本の管理");
+        Button histBtn = gridButton("読書一覧", "読んだ本と予定を管理");
         histBtn.setOnClickListener(v -> showScreen(historyScreen));
         grow2.addView(histBtn);
         Button setBtn = gridButton("設定", "AI・データ管理");
@@ -821,22 +851,25 @@ public class MainActivity extends Activity {
         root.addView(helpText("「小説家になろう」と「カクヨム」の小説を全話ダウンロードして、縦書きのEPUBで保存します。保存した本はBOOX標準のリーダーで読めます。お気に入りや既読の記録から好みを学習して、新しい作品をおすすめする機能もあります。"));
 
         root.addView(section("小説を探して保存する"));
-        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果をタップすると選ばれて、下の「②ダウンロード」に作品名が出ます\n4. 「ダウンロード」を押すと全話を取得してEPUBで保存します。話数が多いと時間がかかります。終わるまで画面を閉じないでください\n5. 保存が終わると「読む：○○」ボタンが押せるようになり、押すとリーダーで開きます。ダウンロードのあいだ、このボタンは押せません\n\n作品のURLが分かっているときは、「①URLから取り込む」に貼っても保存できます。"));
+        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果の行にある「↓」ボタンを押すと選ばれて、下の「②ダウンロード」に作品名が出ます\n4. 「ダウンロード」を押すと全話を取得してEPUBで保存します。話数が多いと時間がかかります。終わるまで画面を閉じないでください\n5. 保存が終わると「読む：○○」ボタンが押せるようになり、押すとリーダーで開きます。ダウンロードのあいだ、このボタンは押せません\n\n作品のURLが分かっているときは、「①URLから取り込む」に貼っても保存できます。"));
 
         root.addView(section("結果一覧のボタン"));
-        root.addView(helpText("・タップ: ダウンロードする作品として選びます\n・長押し: あらすじなどの書籍情報が出ます\n・★／☆: お気に入りの登録と解除（好みの学習に使います）\n・既読: 読んだことにします（おすすめに出なくなります）\n・▲前へ／▼次へ: 一覧を1画面分ずつ送ります"));
+        root.addView(helpText("・タップ: 何も起きません\n・長押し: あらすじなどの書籍情報が出ます\n・★／☆: お気に入りの登録と解除（好みの学習に使います）\n・状態ピル: 状態（未読／予定／読書中／既読／中断／対象外）を選ぶと、読書一覧に登録されます\n・アニメピル: アニメで見た作品として、読書一覧に登録されます\n・除外ピル: 対象外として登録し、次から表示しません\n・↓: ダウンロードする作品として選びます\n・▲前へ／▼次へ: 一覧を1画面分ずつ送ります"));
 
         root.addView(section("おすすめの使い方"));
-        root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。なろうとカクヨムの両方から、同じ基準で探します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や既読を間違えて押したときは、「読書履歴」の画面で直せます"));
+        root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。なろうとカクヨムの両方から、同じ基準で探します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や状態を間違えて押したときは、「読書一覧」の画面で直せます"));
 
         root.addView(section("書庫の使い方"));
-        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます。「最新化する」ボタンでは、その作品を再ダウンロードして、新しい話や変換の直しを反映できます\n・★／☆で「お気に入り」への登録と解除ができます\n・書籍情報の「この本を削除」から、その本のEPUBを消せます。読書履歴は残るので、あとからまたダウンロードできます"));
+        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます。「最新化する」ボタンでは、その作品を再ダウンロードして、新しい話や変換の直しを反映できます\n・★／☆で「お気に入り」への登録と解除ができます\n・書籍情報の「この本を削除」から、その本のEPUBを消せます。読書一覧の記録は残るので、あとからまたダウンロードできます"));
 
-        root.addView(section("読書履歴"));
-        root.addView(helpText("読んだ本とお気に入りの記録です。書庫から本を消しても、履歴は残ります。\n・📖 の本は書庫にあります。タップでリーダーを開きます\n・⬇ の本は書庫にありません。「さがす」へ移動してダウンロードできます\n・★の付け外しは、書庫の「お気に入り」カテゴリとも連動します"));
+        root.addView(section("読書一覧"));
+        root.addView(helpText("読んだ本・これから読む本・アニメで見た作品をまとめて管理する場所です。書庫から本を消しても、記録は残ります。\n・状態ピル: 未読／予定／読書中／既読／中断／対象外を切り替えます。既読にした作品に「予定」を付けると「再読予定」になります\n・アニメピル: アニメで見た作品に印を付けます\n・上のチップで状態やカテゴリで絞り込めます。カテゴリは作品の追加時にジャンルから自動で付き、チップの長押しで名前の変更や削除ができます\n・「AIでカテゴリを整理」: AIが全作品に合うカテゴリを提案します。内容を確認してから適用されます（AIキーの設定が必要です）\n・行を長押しすると書籍情報が出て、カテゴリの変更や「一覧から削除」ができます。削除してもEPUBは消えませんが、検索やおすすめに再び出るようになります\n・📖 の本は書庫にあります。⬇ の本は書庫にありません。「さがす」へ移動してダウンロードできます\n・★の付け外しは、書庫の「お気に入り」カテゴリとも連動します"));
 
         root.addView(section("AIの設定（任意）"));
         root.addView(helpText("AIを使うと、好みの分析とおすすめの並べ替えが賢くなります。使わなくても、他の機能は全部動きます。\n1. 「設定」タブでAIの種類を選びます（Geminiは無料枠があります。OpenAIとClaudeのAPIは有料です）\n2. 各社のサイトでAPIキーを発行し、貼り付けて「APIキー・モデルを保存」を押します。キーはこの端末の中だけに保存されます\n3. 「利用可能なモデルを取得（AIに聞く）」を押すと、今使えるモデルが一覧で出ます。太字の「（おすすめ）」が目安です\n・「AIで好みを抽出」: お気に入りから好みの傾向を文章にします\n・「AI検索」: おすすめの候補をAIが並べ替えます"));
+
+        root.addView(section("除外カテゴリ"));
+        root.addView(helpText("「設定」タブの「除外カテゴリ」で、検索結果やおすすめに出したくないジャンル・タグの語を登録できます。初期状態では何も除外されません。\n・除外する語がジャンルかタグに含まれる作品は表示されません\n・例外リストの語が含まれる作品は、除外する語があっても表示されます（例: 「悪役令嬢」を除外しても「冒険」が付いた作品は表示）\n・「AIで除外傾向を分析」: 「対象外」にした作品（3件以上）から、避けている傾向の語をAIが提案します。選んだ語だけが除外リストに追加されます"));
 
         root.addView(section("画面の配色（表示テーマ）"));
         root.addView(helpText("「設定」タブの「表示テーマ」で、画面の配色を切り替えられます。\n・モノクロ: 白黒の配色です。モノクロの電子ペーパーでも枠線やボタンが見やすいように調整してあります\n・カラー: 明るいブルー基調の配色です。カラー対応のBOOXでは色が付きます（モノクロ機ではグレーの濃淡で表示されます）\n切り替えると、その場で全画面に反映されます。"));
@@ -1673,13 +1706,13 @@ public class MainActivity extends Activity {
         } else showWorkInfoDialog(w);
     }
 
-    /** 書庫の本を削除する（確認ダイアログ付き）。EPUBと保存情報を消し、読書履歴は残す */
+    /** 書庫の本を削除する（確認ダイアログ付き）。EPUBと保存情報を消し、読書一覧の記録は残す */
     private void confirmDeleteBook(Work w, android.app.AlertDialog infoDlg) {
         File f = w.libFile;
         if (f == null) return;
         new android.app.AlertDialog.Builder(this)
             .setTitle("この本を削除しますか？")
-            .setMessage("『" + w.title + "』のEPUBを削除します。\n読書履歴は残るので、あとからまたダウンロードできます。")
+            .setMessage("『" + w.title + "』のEPUBを削除します。\n読書一覧の記録は残るので、あとからまたダウンロードできます。")
             .setPositiveButton("削除する", (d, which) -> {
                 boolean ok = f.delete();
                 new File(f.getAbsolutePath() + ".json").delete();
@@ -1705,9 +1738,82 @@ public class MainActivity extends Activity {
             .show();
     }
 
+    /** v2.2: 読書一覧のカテゴリを選ぶダイアログ（未分類＋既存カテゴリ＋新規作成） */
+    private void showListCatChooser(final Work w) {
+        List<String> labels = new ArrayList<>();
+        labels.add("未分類");
+        labels.addAll(loadListCats());
+        labels.add("＋新規作成");
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("カテゴリを変更")
+            .setItems(labels.toArray(new String[0]), (d, which) -> {
+                if (which == 0) {
+                    setHistoryCat(w, "");
+                    afterListChange();
+                    Toast.makeText(this, "カテゴリを「未分類」にしました", Toast.LENGTH_SHORT).show();
+                } else if (which == labels.size() - 1) {
+                    final EditText input = new EditText(this);
+                    input.setSingleLine(true);
+                    input.setHint("カテゴリ名");
+                    styleInput(input);
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("カテゴリを新規作成")
+                        .setView(input)
+                        .setPositiveButton("作成して設定", (d2, w2) -> {
+                            String name = input.getText().toString().trim();
+                            if (name.isEmpty()) return;
+                            setHistoryCat(w, name);
+                            afterListChange();
+                            Toast.makeText(this, "カテゴリを「" + name + "」にしました", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("キャンセル", null)
+                        .show();
+                } else {
+                    setHistoryCat(w, labels.get(which));
+                    afterListChange();
+                    Toast.makeText(this, "カテゴリを「" + labels.get(which) + "」にしました", Toast.LENGTH_SHORT).show();
+                }
+            }).show();
+    }
+
+    /** v2.2: 読書一覧から削除する確認ダイアログ（EPUBは消えないことを明記） */
+    private void confirmRemoveFromList(final Work w) {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("一覧から削除")
+            .setMessage("『" + w.title + "』を読書一覧から削除します。\n"
+                + "保存済みのEPUBは消えません。\n"
+                + "削除した作品は、検索結果やおすすめに再び出るようになります。")
+            .setPositiveButton("削除", (d, which) -> {
+                removeHistory(w.key);
+                afterListChange();
+                Toast.makeText(this, "読書一覧から削除しました", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("キャンセル", null)
+            .show();
+    }
+
+    /** v2.2: 読書一覧の変更後に画面側を追随させる */
+    private void afterListChange() {
+        rebuildHistGenreBar();
+        reloadHistory();
+        rebuildRecommendHeader();
+    }
+
     private void showWorkInfoDialog(Work w) {
         StringBuilder meta = new StringBuilder();
-        if (w.libFile != null) meta.append("カテゴリ: ").append(categoryOf(w.libFile)).append("\n");
+        // v2.2: 読書一覧のカテゴリと状態も出す（履歴に無ければ作品側の値・既定値）
+        final org.json.JSONObject he = historyEntry(w.key);
+        String listCat = he != null ? he.optString("cat") : w.cat;
+        int hStatus = he != null ? he.optInt("status", 0) : w.status;
+        boolean hAnime = he != null ? he.optBoolean("anime", false) : w.anime;
+        boolean hEver = he != null ? he.optBoolean("everRead", false) : w.everRead;
+        boolean hFav = he != null ? he.optBoolean("fav", false) : w.fav;
+        meta.append("カテゴリ（一覧）: ").append(listCat.isEmpty() ? "未分類" : listCat).append("\n");
+        StringBuilder stx = new StringBuilder(statusLabel(hStatus, hEver));
+        if (hAnime) stx.append(" ・ アニメ視聴済み");
+        if (hFav) stx.append(" ・ お気に入り");
+        meta.append("状態: ").append(stx).append("\n");
+        if (w.libFile != null) meta.append("書庫カテゴリ: ").append(categoryOf(w.libFile)).append("\n");
         if (!w.author.isEmpty()) meta.append("作者: ").append(w.author).append("\n");
         if (!w.site.isEmpty()) meta.append("サイト: ").append(w.site).append("\n");
         if (!w.genre.isEmpty()) meta.append("ジャンル: ").append(w.genre).append("\n");
@@ -1751,6 +1857,29 @@ public class MainActivity extends Activity {
             delBtn.setLayoutParams(dlp);
             delBtn.setOnClickListener(v -> confirmDeleteBook(w, infoDlg[0]));
             dlgBox.addView(delBtn);
+        }
+        // v2.2: 読書一覧のカテゴリ変更・一覧からの削除
+        Button chCatBtn = new Button(this);
+        chCatBtn.setText("カテゴリを変更");
+        chCatBtn.setTextSize(15);
+        styleOutlineBtn(chCatBtn);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(16);
+        chCatBtn.setLayoutParams(clp);
+        chCatBtn.setOnClickListener(v -> { if (infoDlg[0] != null) infoDlg[0].dismiss(); showListCatChooser(w); });
+        dlgBox.addView(chCatBtn);
+        if (he != null) {
+            Button delHistBtn = new Button(this);
+            delHistBtn.setText("一覧から削除");
+            delHistBtn.setTextSize(15);
+            styleOutlineBtn(delHistBtn);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hlp.topMargin = dp(8);
+            delHistBtn.setLayoutParams(hlp);
+            delHistBtn.setOnClickListener(v -> { if (infoDlg[0] != null) infoDlg[0].dismiss(); confirmRemoveFromList(w); });
+            dlgBox.addView(delHistBtn);
         }
         ScrollView dlgScroll = new ScrollView(this);
         dlgScroll.addView(dlgBox);
@@ -1798,12 +1927,14 @@ public class MainActivity extends Activity {
                                            : searchKakuyomu(kw, orderIdx, genreIdx, statusIdx);
                 java.util.Set<String> hist = knownKeys();
                 List<Work> filtered = new ArrayList<>();
-                int skipped = 0;
+                int skipped = 0, ngSkipped = 0;
                 for (Work w : results) {
                     if (hist.contains(w.key)) skipped++;
+                    else if (isNgExcluded(w)) ngSkipped++;
                     else filtered.add(w);
                 }
                 final int sk = skipped;
+                final int ngSk = ngSkipped;
                 java.util.Set<String> fk = favKeys();
                 for (Work w : filtered) w.fav = fk.contains(w.key);
                 runOnUiThread(() -> {
@@ -1811,9 +1942,10 @@ public class MainActivity extends Activity {
                     selectedResult = -1;
                     resultAdapter.notifyDataSetChanged();
                     snapListHeight(resultView, 4);
-                    setStatus(filtered.isEmpty() ? "見つかりませんでした（履歴にある作品は除いています）" :
-                        filtered.size() + "件見つかりました" + (sk > 0 ? "（履歴にある" + sk + "件を除きました）" : "")
-                        + "。作品をタップしてください");
+                    setStatus(filtered.isEmpty() ? "見つかりませんでした（読書一覧にある作品は除いています）" :
+                        filtered.size() + "件見つかりました" + (sk > 0 ? "（読書一覧にある" + sk + "件を除きました）" : "")
+                        + (ngSk > 0 ? "（除外カテゴリの" + ngSk + "件を除きました）" : "")
+                        + "。↓ボタンでダウンロード、ピルで読書一覧に登録できます");
                 });
             } catch (Exception e) {
                 setStatus("検索失敗: " + e.getMessage());
@@ -2144,10 +2276,157 @@ public class MainActivity extends Activity {
         return url;
     }
 
-    // ---- 読書履歴（SharedPreferencesにJSON配列で保存） ----
+    // ---- 読書一覧（履歴。SharedPreferencesにJSON配列で保存） ----
     private org.json.JSONArray loadHistory() {
-        try { return new org.json.JSONArray(prefs().getString("history", "[]")); }
+        org.json.JSONArray h;
+        try { h = new org.json.JSONArray(prefs().getString("history", "[]")); }
         catch (Exception e) { return new org.json.JSONArray(); }
+        // v2.2 移行: 新フィールド（status/anime/cat/everRead）が無い要素に初回だけ付与する
+        try {
+            boolean changed = false;
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.has("status")) continue;
+                int st;
+                if (o.optBoolean("fav", false)) st = 0;
+                else if ("search".equals(o.optString("source"))) st = 3; // 既読ボタンで登録されたもの
+                else st = 0;
+                o.put("status", st);
+                o.put("anime", false);
+                o.put("everRead", st == 3);
+                o.put("cat", o.optString("genre"));
+                changed = true;
+            }
+            if (changed) saveHistory(h);
+        } catch (Exception ignored) {}
+        return h;
+    }
+
+    // ---- v2.2: 読書一覧の状態・カテゴリ ----
+    static final String[] LIST_STATUS_NAMES = {"未読", "予定", "読書中", "既読", "中断", "対象外"};
+
+    /** 状態の表示名（予定＋既読経験ありは「再読予定」） */
+    private String statusLabel(int status, boolean everRead) {
+        if (status == 1 && everRead) return "再読予定";
+        if (status < 0 || status >= LIST_STATUS_NAMES.length) return LIST_STATUS_NAMES[0];
+        return LIST_STATUS_NAMES[status];
+    }
+    private String statusLabel(Work w) { return statusLabel(w.status, w.everRead); }
+
+    /** 文字列リスト形式の prefs（JSON配列）を読む。無ければ空リスト */
+    private List<String> loadStringList(String prefKey) {
+        List<String> out = new ArrayList<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs().getString(prefKey, "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                String v = a.optString(i).trim();
+                if (!v.isEmpty() && !out.contains(v)) out.add(v);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void saveStringList(String prefKey, List<String> list) {
+        org.json.JSONArray a = new org.json.JSONArray();
+        for (String v : list) a.put(v);
+        prefs().edit().putString(prefKey, a.toString()).apply();
+    }
+
+    /** 読書一覧のカテゴリ一覧（「未分類」は含めない。"" で表現する） */
+    private List<String> loadListCats() { return loadStringList("listCats"); }
+
+    private void addListCat(String name) {
+        if (name == null) return;
+        name = name.trim();
+        if (name.isEmpty()) return;
+        List<String> cats = loadListCats();
+        if (!cats.contains(name)) { cats.add(name); saveStringList("listCats", cats); }
+    }
+
+    /** 履歴JSON内のカテゴリをカテゴリ一覧へ寄せ集める（移行・取りこぼし対策） */
+    private void syncListCats() {
+        try {
+            org.json.JSONArray h = loadHistory();
+            List<String> cats = loadListCats();
+            boolean changed = false;
+            for (int i = 0; i < h.length(); i++) {
+                String c = h.getJSONObject(i).optString("cat").trim();
+                if (!c.isEmpty() && !cats.contains(c)) { cats.add(c); changed = true; }
+            }
+            // 履歴に無い書庫作品のジャンルもカテゴリ候補に含める
+            for (org.json.JSONObject o : libraryMetas()) {
+                String g = o.optString("genre").trim();
+                if (!g.isEmpty() && !cats.contains(g)) { cats.add(g); changed = true; }
+            }
+            if (changed) saveStringList("listCats", cats);
+        } catch (Exception ignored) {}
+    }
+
+    /** 履歴に無ければ登録する（読書一覧の操作で必要になったとき用） */
+    private void ensureHistory(Work w) {
+        if (historyKeys().contains(w.key)) return;
+        addHistory(w, w.fav, w.inLib ? "epub" : "search");
+    }
+
+    /** 履歴要素の1フィールドを書き換える共通処理 */
+    private void putHistoryField(String key, String field, Object value) {
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optString("key").equals(key)) { o.put(field, value); break; }
+            }
+            saveHistory(h);
+        } catch (Exception ignored) {}
+    }
+
+    private void setHistoryStatus(Work w, int status) {
+        ensureHistory(w);
+        w.status = status;
+        if (status == 3) w.everRead = true;
+        putHistoryField(w.key, "status", status);
+        if (status == 3) putHistoryField(w.key, "everRead", true);
+    }
+
+    private void setHistoryAnime(Work w, boolean anime) {
+        ensureHistory(w);
+        w.anime = anime;
+        putHistoryField(w.key, "anime", anime);
+    }
+
+    private void setHistoryCat(Work w, String cat) {
+        ensureHistory(w);
+        w.cat = cat == null ? "" : cat;
+        putHistoryField(w.key, "cat", w.cat);
+        if (!w.cat.isEmpty()) addListCat(w.cat);
+    }
+
+    /** 履歴要素（JSON）を key で引く。無ければ null */
+    private org.json.JSONObject historyEntry(String key) {
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optString("key").equals(key)) return o;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    // ---- v2.2: 除外カテゴリ（初期状態では何も除外しない） ----
+    private List<String> loadNgWords() { return loadStringList("ngWords"); }
+    private List<String> loadNgOk() { return loadStringList("ngOk"); }
+
+    /** ジャンルかタグに除外語が一致し、例外語がどれも一致しない作品は表示しない */
+    private boolean isNgExcluded(Work w) {
+        List<String> ng = loadNgWords();
+        if (ng.isEmpty()) return false;
+        String hay = (w.genre == null ? "" : w.genre) + " " + (w.tags == null ? "" : w.tags);
+        boolean hit = false;
+        for (String word : ng) if (!word.isEmpty() && hay.contains(word)) { hit = true; break; }
+        if (!hit) return false;
+        for (String ok : loadNgOk()) if (!ok.isEmpty() && hay.contains(ok)) return false;
+        return true;
     }
 
     private void saveHistory(org.json.JSONArray h) {
@@ -2194,8 +2473,12 @@ public class MainActivity extends Activity {
             o.put("genre", w.genre); o.put("story", w.story);
             o.put("episodes", w.episodes); o.put("fav", fav);
             o.put("source", source); o.put("date", System.currentTimeMillis());
+            // v2.2: 新規登録時は状態=未読、アニメ=false、カテゴリはジャンルをコピー
+            o.put("status", 0); o.put("anime", false); o.put("everRead", false);
+            o.put("cat", w.genre == null ? "" : w.genre);
             h.put(o);
             saveHistory(h);
+            if (w.genre != null && !w.genre.isEmpty()) addListCat(w.genre);
         } catch (Exception ignored) {}
     }
 
@@ -2207,6 +2490,27 @@ public class MainActivity extends Activity {
                 if (!h.getJSONObject(i).optString("key").equals(key)) nh.put(h.getJSONObject(i));
             saveHistory(nh);
         } catch (Exception ignored) {}
+    }
+
+    /** v2.2: 読書一覧に登録して結果リストから外す。カクヨムはメタを後追い取得し、カテゴリも補う */
+    private void registerAndRemove(final Work w, final WorkAdapter ad) {
+        addHistory(w, w.fav, "search");
+        ad.items.remove(w);
+        ad.notifyDataSetChanged();
+        if (w.tags.isEmpty() && w.site.equals("カクヨム")) {
+            new Thread(() -> {
+                try {
+                    Work m = fetchWorkMeta(w.url);
+                    if (m != null) {
+                        w.tags = m.tags; w.genre = m.genre; w.story = m.story; w.author = m.author;
+                        addHistory(w, w.fav, "search");
+                        org.json.JSONObject e = historyEntry(w.key);
+                        if (e != null && e.optString("cat").isEmpty() && !w.genre.isEmpty())
+                            setHistoryCat(w, w.genre);
+                    }
+                } catch (Exception ignored) {}
+            }).start();
+        }
     }
 
     /** ★／既読ボタン: 履歴に登録してリストから外す。カクヨムはメタを後追い取得 */
@@ -2634,7 +2938,7 @@ public class MainActivity extends Activity {
             final Profile p = buildProfileRaw();
             runOnUiThread(() -> {
                 recInfo.setText("お気に入り " + p.favCount + "件 ・ 既読 " + p.readCount
-                    + "件 から学習中（履歴 " + loadHistory().length() + "件）");
+                    + "件 から学習中（読書一覧 " + loadHistory().length() + "件）");
                 tagBox.removeAllViews();
                 java.util.Set<String> ex = excludedTags();
                 LinearLayout chipRow = null;
@@ -2848,6 +3152,7 @@ public class MainActivity extends Activity {
                 java.util.Set<String> ex = excludedTags();
                 List<Work> list = new ArrayList<>();
                 for (Work w : cand.values()) {
+                    if (isNgExcluded(w)) continue; // v2.2: 除外カテゴリ
                     int sc = scores.getOrDefault(w.key, 0);
                     for (String t : w.tags.trim().split("[\\s　]+")) {
                         if (t.isEmpty()) continue;
@@ -2910,7 +3215,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 new android.app.AlertDialog.Builder(this)
-                    .setTitle("読書履歴（タップで登録を取り消す）")
+                    .setTitle("読書一覧（タップで登録を取り消す）")
                     .setItems(labels.toArray(new String[0]), (d, which) -> {
                         removeHistory(keys.get(which));
                         Toast.makeText(this, "履歴から消しました", Toast.LENGTH_SHORT).show();
@@ -3353,16 +3658,208 @@ public class MainActivity extends Activity {
 
     // ================= v4.1 履歴タブ・設定タブ =================
 
+    /** 小さなピル型トグル（フラグ行用。ON=プライマリ塗り／OFF=枠のみ） */
+    private Button flagPill(String text, boolean on) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(13);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        b.setAllCaps(false);
+        if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
+        else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(40));
+        b.setPadding(dp(12), dp(2), dp(12), dp(2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.rightMargin = dp(6);
+        b.setLayoutParams(p);
+        return b;
+    }
+
+    /** 状態を選ぶダイアログ（6状態から1つ）。選んだら履歴へ保存して after を呼ぶ */
+    private void showStatusChooser(final Work w, final Runnable after) {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("状態を選ぶ")
+            .setItems(LIST_STATUS_NAMES, (d, which) -> {
+                setHistoryStatus(w, which);
+                Toast.makeText(this, "「" + statusLabel(w) + "」にしました", Toast.LENGTH_SHORT).show();
+                if (after != null) after.run();
+            }).show();
+    }
+
+    /** カテゴリチップの長押しメニュー（名前変更・削除） */
+    private void showListCatMenu(final String name) {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("カテゴリ: " + name)
+            .setItems(new String[]{"名前を変更", "削除"}, (d, which) -> {
+                if (which == 0) {
+                    final EditText input = new EditText(this);
+                    input.setSingleLine(true);
+                    input.setText(name);
+                    styleInput(input);
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("カテゴリ名を変更")
+                        .setView(input)
+                        .setPositiveButton("変更", (d2, w2) -> {
+                            String nn = input.getText().toString().trim();
+                            if (nn.isEmpty() || nn.equals(name)) return;
+                            List<String> cats = loadListCats();
+                            cats.remove(name);
+                            if (!cats.contains(nn)) cats.add(nn);
+                            saveStringList("listCats", cats);
+                            try {
+                                org.json.JSONArray h = loadHistory();
+                                for (int i = 0; i < h.length(); i++) {
+                                    org.json.JSONObject o = h.getJSONObject(i);
+                                    if (name.equals(o.optString("cat"))) o.put("cat", nn);
+                                }
+                                saveHistory(h);
+                            } catch (Exception ignored) {}
+                            if (name.equals(histCatFilter)) histCatFilter = nn;
+                            rebuildHistGenreBar();
+                            reloadHistory();
+                        })
+                        .setNegativeButton("キャンセル", null)
+                        .show();
+                } else {
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("カテゴリを削除")
+                        .setMessage("「" + name + "」を削除します。このカテゴリの作品は「未分類」に戻ります。")
+                        .setPositiveButton("削除", (d2, w2) -> {
+                            List<String> cats = loadListCats();
+                            cats.remove(name);
+                            saveStringList("listCats", cats);
+                            try {
+                                org.json.JSONArray h = loadHistory();
+                                for (int i = 0; i < h.length(); i++) {
+                                    org.json.JSONObject o = h.getJSONObject(i);
+                                    if (name.equals(o.optString("cat"))) o.put("cat", "");
+                                }
+                                saveHistory(h);
+                            } catch (Exception ignored) {}
+                            if (name.equals(histCatFilter)) histCatFilter = null;
+                            rebuildHistGenreBar();
+                            reloadHistory();
+                        })
+                        .setNegativeButton("キャンセル", null)
+                        .show();
+                }
+            }).show();
+    }
+
+    /** カテゴリの新規作成ダイアログ */
+    private void showNewListCatDialog() {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("カテゴリ名");
+        styleInput(input);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("カテゴリを追加")
+            .setView(input)
+            .setPositiveButton("追加", (d, w) -> {
+                String name = input.getText().toString().trim();
+                if (name.isEmpty()) return;
+                addListCat(name);
+                rebuildHistGenreBar();
+                Toast.makeText(this, "カテゴリ「" + name + "」を追加しました", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("キャンセル", null)
+            .show();
+    }
+
+    /** AIでカテゴリを整理: 全履歴作品へカテゴリを提案させ、プレビュー確認のうえ適用する */
+    private void runAiCategorize() {
+        if (aiKey().isEmpty()) {
+            Toast.makeText(this, "AIキーが未設定です。「設定」タブでAIキーを保存すると使えます", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "AIにカテゴリを考えてもらっています…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                org.json.JSONArray h = loadHistory();
+                if (h.length() == 0) {
+                    runOnUiThread(() -> Toast.makeText(this, "読書一覧に作品がまだありません", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                List<String> cats = loadListCats();
+                StringBuilder in = new StringBuilder();
+                in.append("現在のカテゴリ一覧: ").append(cats.isEmpty() ? "（なし）" : String.join("、", cats)).append("\n\n作品一覧:\n");
+                final List<String> keys = new ArrayList<>();
+                final List<String> titles = new ArrayList<>();
+                for (int i = 0; i < h.length(); i++) {
+                    org.json.JSONObject o = h.getJSONObject(i);
+                    keys.add(o.optString("key")); titles.add(o.optString("title"));
+                    String story = o.optString("story");
+                    if (story.length() > 100) story = story.substring(0, 100);
+                    in.append(i + 1).append(". ").append(o.optString("title"))
+                      .append("／ジャンル:").append(o.optString("genre"))
+                      .append("／タグ:").append(o.optString("tags"))
+                      .append("／あらすじ:").append(story).append("\n");
+                }
+                String prompt = "次は小説の読書一覧です。各作品に最も合うカテゴリを1つ付けてください。"
+                    + "既存のカテゴリ（現在のカテゴリ一覧）を優先して使い、合うものが無い場合だけ新しいカテゴリ名を提案してください。"
+                    + "カテゴリ名は短く（10字以内）してください。"
+                    + "回答はJSON配列だけにしてください。形式: [{\"i\":1,\"cat\":\"カテゴリ名\"}]\n\n" + in;
+                String text = aiChat(prompt);
+                String resp = text == null ? "" : text;
+                int a = resp.indexOf('['), bb = resp.lastIndexOf(']');
+                if (a >= 0 && bb > a) resp = resp.substring(a, bb + 1);
+                org.json.JSONArray arr = new org.json.JSONArray(resp);
+                final java.util.Map<String, String> plan = new java.util.LinkedHashMap<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.getJSONObject(i);
+                    int idx = o.optInt("i", 0) - 1;
+                    String cat = o.optString("cat", "").trim();
+                    if (idx < 0 || idx >= keys.size() || cat.isEmpty()) continue;
+                    plan.put(keys.get(idx), cat);
+                }
+                if (plan.isEmpty()) {
+                    runOnUiThread(() -> Toast.makeText(this, "AIから有効な提案が返りませんでした", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                final List<String> pKeys = new ArrayList<>(plan.keySet());
+                final String[] labels = new String[pKeys.size()];
+                for (int i = 0; i < pKeys.size(); i++) {
+                    int ti = keys.indexOf(pKeys.get(i));
+                    labels[i] = (ti >= 0 ? titles.get(ti) : "") + " → " + plan.get(pKeys.get(i));
+                }
+                runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+                    .setTitle("AIのカテゴリ案（適用しますか？）")
+                    .setItems(labels, null)
+                    .setPositiveButton("適用する", (d, w) -> {
+                        try {
+                            org.json.JSONArray hh = loadHistory();
+                            for (int i = 0; i < hh.length(); i++) {
+                                org.json.JSONObject o = hh.getJSONObject(i);
+                                String c = plan.get(o.optString("key"));
+                                if (c != null) { o.put("cat", c); addListCat(c); }
+                            }
+                            saveHistory(hh);
+                        } catch (Exception ignored) {}
+                        rebuildHistGenreBar();
+                        reloadHistory();
+                        Toast.makeText(this, "カテゴリを適用しました", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("やめる", null)
+                    .show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                    "AI整理に失敗: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
     private View buildHistoryScreen() {
         LinearLayout root = screenRoot();
-        root.addView(section("読書履歴（タップで管理）"));
+        root.addView(section("読書一覧"));
         historyInfo = new TextView(this);
         historyInfo.setTextSize(15); historyInfo.setTextColor(cText());
         root.addView(historyInfo);
+        android.widget.HorizontalScrollView fScroll = new android.widget.HorizontalScrollView(this);
         histFavBar = new LinearLayout(this);
         histFavBar.setOrientation(LinearLayout.HORIZONTAL);
-        histFavBar.setLayoutParams(lp(4, 4));
-        root.addView(histFavBar);
+        fScroll.addView(histFavBar);
+        fScroll.setLayoutParams(lp(4, 4));
+        root.addView(fScroll);
         rebuildHistFavBar();
         android.widget.HorizontalScrollView gScroll = new android.widget.HorizontalScrollView(this);
         histGenreBar = new LinearLayout(this);
@@ -3370,6 +3867,12 @@ public class MainActivity extends Activity {
         gScroll.addView(histGenreBar);
         gScroll.setLayoutParams(lp(0, 6));
         root.addView(gScroll);
+        Button aiCatsBtn = new Button(this);
+        aiCatsBtn.setText("AIでカテゴリを整理");
+        styleButton(aiCatsBtn);
+        aiCatsBtn.setLayoutParams(lp(2, 6));
+        aiCatsBtn.setOnClickListener(v -> runAiCategorize());
+        root.addView(aiCatsBtn);
         ListView lv = new ListView(this);
         histListView = lv;
         historyAdapter = new android.widget.BaseAdapter() {
@@ -3404,6 +3907,25 @@ public class MainActivity extends Activity {
                 av.setSingleLine(true);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(av);
+                // v2.2: フラグ行（状態ピル／アニメピル／カテゴリ名）
+                LinearLayout flags = new LinearLayout(MainActivity.this);
+                flags.setOrientation(LinearLayout.HORIZONTAL);
+                flags.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+                flp.topMargin = dp(4);
+                flags.setLayoutParams(flp);
+                Button stPill = flagPill(statusLabel(w), w.status != 0);
+                stPill.setOnClickListener(v -> showStatusChooser(w, () -> reloadHistory()));
+                flags.addView(stPill);
+                Button anPill = flagPill("アニメ", w.anime);
+                anPill.setOnClickListener(v -> { setHistoryAnime(w, !w.anime); reloadHistory(); });
+                flags.addView(anPill);
+                TextView catTv = new TextView(MainActivity.this);
+                catTv.setText(w.cat.isEmpty() ? "未分類" : w.cat);
+                catTv.setTextSize(13); catTv.setTextColor(cSub());
+                catTv.setPadding(dp(8), 0, 0, 0);
+                flags.addView(catTv);
+                col.addView(flags);
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
                 Button star = new Button(MainActivity.this);
                 star.setText(w.fav ? "★" : "☆");
@@ -3442,15 +3964,14 @@ public class MainActivity extends Activity {
         };
         lv.setAdapter(historyAdapter);
         styleList(lv);
-        lv.setOnItemClickListener((p, v, pos, id) -> {
-            if (pos < historyWorks.size()) showHistoryItemDialog(historyWorks.get(pos), historyFavs.get(pos));
-        });
+        // v2.2: 行タップでは何もしない（操作はフラグ・ボタン・長押しだけ）
         root.addView(lv, new LinearLayout.LayoutParams(-1, 0, 1));
         return root;
     }
 
     private void reloadHistory() {
         new Thread(() -> {
+            syncListCats();
             final List<Work> ws = new ArrayList<>();
             final List<Boolean> fs = new ArrayList<>();
             // 書庫の本（キー→ファイル）
@@ -3479,6 +4000,10 @@ public class MainActivity extends Activity {
                     w.key = o.optString("key"); w.tags = o.optString("tags");
                     w.genre = o.optString("genre"); w.story = o.optString("story");
                     w.episodes = o.optInt("episodes");
+                    w.status = o.optInt("status", 0);
+                    w.anime = o.optBoolean("anime", false);
+                    w.cat = o.optString("cat");
+                    w.everRead = o.optBoolean("everRead", false);
                     if (libMap.containsKey(w.key)) { w.inLib = true; w.libFile = libMap.get(w.key); }
                     if (w.title.trim().isEmpty() && w.libFile != null)
                         w.title = w.libFile.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
@@ -3498,6 +4023,7 @@ public class MainActivity extends Activity {
                 w.genre = o.optString("genre"); w.story = o.optString("story");
                 w.episodes = (int) o.optLong("episodes", 0);
                 w.inLib = true; w.libFile = libMap.get(e.getKey());
+                w.cat = w.genre;
                 if (w.title.trim().isEmpty())
                     w.title = w.libFile.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
                 if (w.title.trim().isEmpty()) continue;
@@ -3530,11 +4056,11 @@ public class MainActivity extends Activity {
     private void rebuildHistFavBar() {
         if (histFavBar == null) return;
         histFavBar.removeAllViews();
-        String[] labels = {"すべて", "★お気に入り", "既読"};
-        for (int i = 0; i < 3; i++) {
-            final int idx = i;
-            Button b = filterChip(labels[i], histFavFilter == i);
-            b.setOnClickListener(v -> { histFavFilter = idx; rebuildHistFavBar(); applyHistoryFilter(); });
+        String[] labels = {"すべて", "未読", "予定", "読書中", "既読", "中断", "対象外", "アニメ", "お気に入り"};
+        for (int i = 0; i < labels.length; i++) {
+            final int f = i - 1; // -1=すべて 0..5=状態 6=アニメ 7=お気に入り
+            Button b = filterChip(labels[i], histStatusFilter == f);
+            b.setOnClickListener(v -> { histStatusFilter = f; rebuildHistFavBar(); applyHistoryFilter(); });
             histFavBar.addView(b);
         }
     }
@@ -3542,16 +4068,21 @@ public class MainActivity extends Activity {
     private void rebuildHistGenreBar() {
         if (histGenreBar == null) return;
         histGenreBar.removeAllViews();
-        java.util.LinkedHashSet<String> genres = new java.util.LinkedHashSet<>();
-        for (Work w : histAllWorks) if (!w.genre.isEmpty()) genres.add(w.genre);
-        Button all = filterChip("ジャンル: すべて", histGenreFilter.isEmpty());
-        all.setOnClickListener(v -> { histGenreFilter = ""; rebuildHistGenreBar(); applyHistoryFilter(); });
+        Button all = filterChip("すべて", histCatFilter == null);
+        all.setOnClickListener(v -> { histCatFilter = null; rebuildHistGenreBar(); applyHistoryFilter(); });
         histGenreBar.addView(all);
-        for (String g : genres) {
-            Button b = filterChip(g, histGenreFilter.equals(g));
-            b.setOnClickListener(v -> { histGenreFilter = g; rebuildHistGenreBar(); applyHistoryFilter(); });
+        Button un = filterChip("未分類", "".equals(histCatFilter));
+        un.setOnClickListener(v -> { histCatFilter = ""; rebuildHistGenreBar(); applyHistoryFilter(); });
+        histGenreBar.addView(un);
+        for (String c : loadListCats()) {
+            Button b = filterChip(c, c.equals(histCatFilter));
+            b.setOnClickListener(v -> { histCatFilter = c; rebuildHistGenreBar(); applyHistoryFilter(); });
+            b.setOnLongClickListener(v -> { showListCatMenu(c); return true; });
             histGenreBar.addView(b);
         }
+        Button add = filterChip("＋追加", false);
+        add.setOnClickListener(v -> showNewListCatDialog());
+        histGenreBar.addView(add);
     }
 
     private void applyHistoryFilter() {
@@ -3559,16 +4090,22 @@ public class MainActivity extends Activity {
         for (int i = 0; i < histAllWorks.size(); i++) {
             Work w = histAllWorks.get(i);
             boolean fav = histAllFavs.get(i);
-            if (histFavFilter == 1 && !fav) continue;
-            if (histFavFilter == 2 && fav) continue;
-            if (!histGenreFilter.isEmpty() && !histGenreFilter.equals(w.genre)) continue;
+            if (histStatusFilter >= 0 && histStatusFilter <= 5 && w.status != histStatusFilter) continue;
+            if (histStatusFilter == 6 && !w.anime) continue;
+            if (histStatusFilter == 7 && !fav) continue;
+            if (histCatFilter != null && !histCatFilter.equals(w.cat)) continue;
             historyWorks.add(w); historyFavs.add(fav);
         }
         historyAdapter.notifyDataSetChanged();
         if (histListView != null) expandList(histListView);
-        int fav = 0; for (Boolean b : histAllFavs) if (b) fav++;
-        historyInfo.setText("履歴 " + histAllWorks.size() + "件（★お気に入り " + fav + "件）／表示 " + historyWorks.size()
-            + "件\n📖=書庫にあり読める ／ ⬇=さがす画面でダウンロード");
+        int reading = 0, planned = 0, animeN = 0;
+        for (Work w : histAllWorks) {
+            if (w.status == 2) reading++;
+            if (w.status == 1) planned++;
+            if (w.anime) animeN++;
+        }
+        historyInfo.setText("全" + histAllWorks.size() + "件 ・ 読書中 " + reading + "件 ・ 予定 " + planned
+            + "件 ・ アニメ視聴 " + animeN + "件");
     }
 
     private void setHistoryFav(String key, boolean fav) {
@@ -3580,31 +4117,6 @@ public class MainActivity extends Activity {
             }
             saveHistory(h);
         } catch (Exception ignored) {}
-    }
-
-    /** 履歴の作品メニュー: EPUB化への逃げ道＋★切替＋取り消し */
-    private void showHistoryItemDialog(final Work w, final boolean fav) {
-        String[] items = {"EPUB化する（さがす画面へ）",
-            fav ? "既読に変更する" : "★お気に入りに変更する", "登録を取り消す"};
-        new android.app.AlertDialog.Builder(this)
-            .setTitle(w.title)
-            .setItems(items, (d, which) -> {
-                if (which == 0) {
-                    urlInput.setText(w.url);
-                    showDownloadTarget(w);
-                    showScreen(findScreen);
-                    scrollToDownload();
-                    setStatus("選択: " + w.title + "\n履歴にある作品ですが、そのままダウンロードできます");
-                } else if (which == 1) {
-                    setHistoryFav(w.key, !fav);
-                    reloadHistory();
-                    Toast.makeText(this, !fav ? "★お気に入りにしました" : "既読にしました", Toast.LENGTH_SHORT).show();
-                } else {
-                    removeHistory(w.key);
-                    reloadHistory();
-                    Toast.makeText(this, "履歴から消しました", Toast.LENGTH_SHORT).show();
-                }
-            }).show();
     }
 
     /** 表示テーマの切替トグル（モノクロ／カラー） */
@@ -3663,6 +4175,148 @@ public class MainActivity extends Activity {
         showScreen(idx == 1 ? findScreen : idx == 2 ? historyScreen
             : idx == 3 ? libraryScreen : idx == 4 ? settingsScreen
             : idx == 5 ? helpScreen : topScreen);
+    }
+
+    /** v2.2: 除外カテゴリ節のチップ列を再構築 */
+    private void rebuildNgBars() {
+        if (ngWordsBar == null || ngOkBar == null) return;
+        ngWordsBar.removeAllViews();
+        for (String word : loadNgWords()) {
+            Button b = filterChip(word, false);
+            b.setOnClickListener(v -> confirmDeleteNgWord(true, word));
+            ngWordsBar.addView(b);
+        }
+        Button addNg = filterChip("＋追加", false);
+        addNg.setOnClickListener(v -> showAddNgWordDialog(true));
+        ngWordsBar.addView(addNg);
+        ngOkBar.removeAllViews();
+        for (String word : loadNgOk()) {
+            Button b = filterChip(word, false);
+            b.setOnClickListener(v -> confirmDeleteNgWord(false, word));
+            ngOkBar.addView(b);
+        }
+        Button addOk = filterChip("＋追加", false);
+        addOk.setOnClickListener(v -> showAddNgWordDialog(false));
+        ngOkBar.addView(addOk);
+    }
+
+    private void showAddNgWordDialog(final boolean ng) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(ng ? "除外する語（例: 悪役令嬢）" : "例外の語（例: 冒険）");
+        styleInput(input);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle(ng ? "除外カテゴリに追加" : "例外リストに追加")
+            .setView(input)
+            .setPositiveButton("追加", (d, w) -> {
+                String word = input.getText().toString().trim();
+                if (word.isEmpty()) return;
+                List<String> list = ng ? loadNgWords() : loadNgOk();
+                if (!list.contains(word)) {
+                    list.add(word);
+                    saveStringList(ng ? "ngWords" : "ngOk", list);
+                }
+                rebuildNgBars();
+                Toast.makeText(this, "「" + word + "」を追加しました", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("キャンセル", null)
+            .show();
+    }
+
+    private void confirmDeleteNgWord(final boolean ng, final String word) {
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("削除しますか？")
+            .setMessage("「" + word + "」を" + (ng ? "除外カテゴリ" : "例外リスト") + "から外します。")
+            .setPositiveButton("削除", (d, w) -> {
+                List<String> list = ng ? loadNgWords() : loadNgOk();
+                list.remove(word);
+                saveStringList(ng ? "ngWords" : "ngOk", list);
+                rebuildNgBars();
+            })
+            .setNegativeButton("キャンセル", null)
+            .show();
+    }
+
+    /** v2.2: AIで除外傾向を分析: 対象外にした作品から、避けている語の候補を提案させる */
+    private void runAiNgAnalysis() {
+        if (aiKey().isEmpty()) {
+            Toast.makeText(this, "AIキーが未設定です。下の設定でキーを保存してください", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final List<org.json.JSONObject> targets = new ArrayList<>();
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optInt("status", 0) == 5) targets.add(o);
+            }
+        } catch (Exception ignored) {}
+        if (targets.size() < 3) {
+            Toast.makeText(this, "対象外の作品が少ないため、まだ分析できません（3件以上で分析できます）", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "AIで除外傾向を分析しています…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                List<String> existing = loadNgWords();
+                StringBuilder in = new StringBuilder();
+                in.append("既に除外リストにある語: ").append(existing.isEmpty() ? "（なし）" : String.join("、", existing)).append("\n\n対象外にした作品:\n");
+                for (org.json.JSONObject o : targets) {
+                    in.append("・").append(o.optString("title"))
+                      .append("／ジャンル:").append(o.optString("genre"))
+                      .append("／タグ:").append(o.optString("tags")).append("\n");
+                }
+                String prompt = "次は、ある利用者が「対象外（読みたくない）」にした小説の一覧です。"
+                    + "この利用者が避けている傾向を表すキーワード（ジャンルやタグに現れる語）を挙げてください。"
+                    + "既に除外リストにある語は除いてください。最大8個まで。"
+                    + "回答はJSON配列だけにしてください。形式: [{\"word\":\"語\",\"reason\":\"短い理由\"}]\n\n" + in;
+                String text = aiChat(prompt);
+                String resp = text == null ? "" : text;
+                int a = resp.indexOf('['), bb = resp.lastIndexOf(']');
+                if (a >= 0 && bb > a) resp = resp.substring(a, bb + 1);
+                org.json.JSONArray arr = new org.json.JSONArray(resp);
+                final List<String> words = new ArrayList<>();
+                final List<String> reasons = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.getJSONObject(i);
+                    String word = o.optString("word", "").trim();
+                    if (word.isEmpty() || existing.contains(word) || words.contains(word)) continue;
+                    words.add(word);
+                    reasons.add(o.optString("reason", ""));
+                }
+                if (words.isEmpty()) {
+                    runOnUiThread(() -> Toast.makeText(this, "新しい候補は見つかりませんでした", Toast.LENGTH_LONG).show());
+                    return;
+                }
+                final CharSequence[] items = new CharSequence[words.size()];
+                final boolean[] checked = new boolean[words.size()];
+                for (int i = 0; i < words.size(); i++) {
+                    items[i] = reasons.get(i).isEmpty() ? words.get(i) : words.get(i) + "（" + reasons.get(i) + "）";
+                    checked[i] = true;
+                }
+                runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+                    .setTitle("除外カテゴリの候補（追加するものを選んでください）")
+                    .setMultiChoiceItems(items, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                    .setPositiveButton("追加する", (d, w) -> {
+                        List<String> list = loadNgWords();
+                        int added = 0;
+                        for (int i = 0; i < words.size(); i++)
+                            if (checked[i] && !list.contains(words.get(i))) { list.add(words.get(i)); added++; }
+                        if (added > 0) {
+                            saveStringList("ngWords", list);
+                            rebuildNgBars();
+                            Toast.makeText(this, added + "件の語を除外カテゴリに追加しました", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, "追加する語が選ばれていません", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton("キャンセル", null)
+                    .show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                    "AI分析に失敗: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
     }
 
     private View buildSettingsScreen() {
@@ -3743,6 +4397,30 @@ public class MainActivity extends Activity {
             refreshAiViews();
         });
         root.addView(saveKey);
+
+        root.addView(section("除外カテゴリ"));
+        root.addView(helpText("検索結果やおすすめに、見たくないジャンル・タグの作品を出さないための設定です。初期状態では何も除外されません。語を追加すると、その語がジャンルかタグに含まれる作品を表示しなくなります。ただし例外リストの語が含まれる作品は、除外する語があっても表示します（例: 「悪役令嬢」を除外しても、「冒険」が付いた作品は表示します）。チップをタップすると削除できます。"));
+        root.addView(label("除外する語"));
+        android.widget.HorizontalScrollView ngScroll1 = new android.widget.HorizontalScrollView(this);
+        ngWordsBar = new LinearLayout(this);
+        ngWordsBar.setOrientation(LinearLayout.HORIZONTAL);
+        ngScroll1.addView(ngWordsBar);
+        ngScroll1.setLayoutParams(lp(0, 4));
+        root.addView(ngScroll1);
+        root.addView(label("例外（これが付いていれば表示する語）"));
+        android.widget.HorizontalScrollView ngScroll2 = new android.widget.HorizontalScrollView(this);
+        ngOkBar = new LinearLayout(this);
+        ngOkBar.setOrientation(LinearLayout.HORIZONTAL);
+        ngScroll2.addView(ngOkBar);
+        ngScroll2.setLayoutParams(lp(0, 4));
+        root.addView(ngScroll2);
+        rebuildNgBars();
+        Button aiNgBtn = new Button(this);
+        aiNgBtn.setText("AIで除外傾向を分析");
+        styleButton(aiNgBtn);
+        aiNgBtn.setLayoutParams(lp(6, 4));
+        aiNgBtn.setOnClickListener(v -> runAiNgAnalysis());
+        root.addView(aiNgBtn);
 
         root.addView(section("書庫"));
         Button backfill = new Button(this);
