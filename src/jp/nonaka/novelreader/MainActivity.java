@@ -763,7 +763,7 @@ public class MainActivity extends Activity {
         root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。なろうとカクヨムの両方から、同じ基準で探します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や既読を間違えて押したときは、「読書履歴」の画面で直せます"));
 
         root.addView(section("書庫の使い方"));
-        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます\n・★／☆で「お気に入り」への登録と解除ができます"));
+        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます。「最新化する」ボタンでは、その作品を再ダウンロードして、新しい話や変換の直しを反映できます\n・★／☆で「お気に入り」への登録と解除ができます"));
 
         root.addView(section("読書履歴"));
         root.addView(helpText("読んだ本とお気に入りの記録です。書庫から本を消しても、履歴は残ります。\n・📖 の本は書庫にあります。タップでリーダーを開きます\n・⬇ の本は書庫にありません。「さがす」へ移動してダウンロードできます\n・★の付け外しは、書庫の「お気に入り」カテゴリとも連動します"));
@@ -1587,6 +1587,15 @@ public class MainActivity extends Activity {
         }
         if (w.libFile != null) {
             b.setNegativeButton("カテゴリへ移動", (d, which) -> showMoveDialog(w.libFile));
+        }
+        if (w.libFile != null && !w.url.isEmpty()) {
+            b.setNeutralButton("最新化する", (d, which) -> {
+                urlInput.setText(w.url);
+                showDownloadTarget(w);
+                showScreen(findScreen);
+                scrollToDownload();
+                setStatus("選択: " + w.title + "\n書庫にある作品ですが、そのままダウンロードすると最新化されます（古いEPUBは新しいものに置き換わります）");
+            });
         }
         b.show();
     }
