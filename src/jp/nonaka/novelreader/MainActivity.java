@@ -1509,17 +1509,43 @@ public class MainActivity extends Activity {
     }
 
     private void showWorkInfoDialog(Work w) {
-        StringBuilder sb = new StringBuilder();
-        if (!w.author.isEmpty()) sb.append("作者: ").append(w.author).append("\n");
-        if (!w.site.isEmpty()) sb.append("サイト: ").append(w.site).append("\n");
-        if (!w.genre.isEmpty()) sb.append("ジャンル: ").append(w.genre).append("\n");
-        if (w.episodes > 0) sb.append("話数: 全").append(w.episodes).append("話\n");
-        if (!w.tags.isEmpty()) sb.append("タグ: ").append(w.tags).append("\n");
-        if (!w.story.isEmpty()) sb.append("\nあらすじ:\n").append(w.story);
-        if (sb.length() == 0) sb.append("情報がありません");
+        StringBuilder meta = new StringBuilder();
+        if (!w.author.isEmpty()) meta.append("作者: ").append(w.author).append("\n");
+        if (!w.site.isEmpty()) meta.append("サイト: ").append(w.site).append("\n");
+        if (!w.genre.isEmpty()) meta.append("ジャンル: ").append(w.genre).append("\n");
+        if (w.episodes > 0) meta.append("話数: 全").append(w.episodes).append("話\n");
+        if (!w.tags.isEmpty()) meta.append("タグ: ").append(w.tags);
+        LinearLayout dlgBox = new LinearLayout(this);
+        dlgBox.setOrientation(LinearLayout.VERTICAL);
+        dlgBox.setPadding(dp(24), dp(8), dp(24), dp(0));
+        if (meta.length() > 0) {
+            TextView mt = new TextView(this);
+            mt.setText(meta.toString().trim());
+            mt.setTextSize(15); mt.setTextColor(0xFF000000);
+            mt.setGravity(android.view.Gravity.CENTER);
+            dlgBox.addView(mt);
+        }
+        if (!w.story.isEmpty()) {
+            // あらすじ以下は左寄せ（中央寄せは読みにくいため。野中さんの指定）
+            TextView st = new TextView(this);
+            st.setText("あらすじ:\n" + w.story);
+            st.setTextSize(15); st.setTextColor(0xFF000000);
+            st.setGravity(android.view.Gravity.START);
+            st.setPadding(0, dp(12), 0, 0);
+            dlgBox.addView(st);
+        }
+        if (meta.length() == 0 && w.story.isEmpty()) {
+            TextView nt = new TextView(this);
+            nt.setText("情報がありません");
+            nt.setTextSize(15); nt.setTextColor(0xFF000000);
+            nt.setGravity(android.view.Gravity.CENTER);
+            dlgBox.addView(nt);
+        }
+        ScrollView dlgScroll = new ScrollView(this);
+        dlgScroll.addView(dlgBox);
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
             .setTitle(w.title)
-            .setMessage(sb.toString())
+            .setView(dlgScroll)
             .setPositiveButton("閉じる", null);
         if (!w.inLib && !w.url.isEmpty()) {
             b.setNeutralButton("選択する", (d, which) -> {
