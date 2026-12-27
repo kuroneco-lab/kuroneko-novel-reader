@@ -97,6 +97,11 @@ public class MainActivity extends Activity {
     private LinearLayout searchPanel, recPanel, downloadPanel;
     private Button[] modeBtns;
     private boolean findModeRec = false;
+    // ---- v2.1: 表示テーマ（0=モノクロ / 1=カラー） ----
+    private int theme = 0;
+    private Button[] themeBtns;
+    private android.widget.FrameLayout rootFrame;
+
     // ---- v4.1 ----
     private android.widget.BaseAdapter historyAdapter;
     private final List<Work> historyWorks = new ArrayList<>();
@@ -135,7 +140,7 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(w.fav ? "★" : "☆");
         b.setTextSize(28);
-        b.setTextColor(0xFF000000);
+        b.setTextColor(cStar());
         b.setBackgroundColor(0x00000000);
         b.setAllCaps(false);
         b.setMinWidth(dp(50)); b.setMinHeight(dp(52));
@@ -182,8 +187,7 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> {
                 for (int j = 0; j < 3; j++) {
                     boolean sel = j == idx;
-                    btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-                    btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+                    styleToggleBtn(btns[j], sel);
                 }
                 onChange.accept(idx);
             });
@@ -193,12 +197,7 @@ public class MainActivity extends Activity {
             if (i < 2) p.rightMargin = dp(4);
             row.addView(b, p);
         }
-        btns[0].setBackground(box(0xFF000000, 0xFF000000, 2));
-        btns[0].setTextColor(0xFFFFFFFF);
-        for (int j = 1; j < 3; j++) {
-            btns[j].setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-            btns[j].setTextColor(0xFF000000);
-        }
+        for (int j = 0; j < 3; j++) styleToggleBtn(btns[j], j == 0);
         return row;
     }
 
@@ -218,8 +217,7 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> {
                 for (int j = 0; j < btns.length; j++) {
                     boolean sel = j == idx;
-                    btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-                    btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+                    styleToggleBtn(btns[j], sel);
                 }
                 onChange.accept(idx);
             });
@@ -231,8 +229,7 @@ public class MainActivity extends Activity {
         }
         for (int j = 0; j < btns.length; j++) {
             boolean sel = j == 0;
-            btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-            btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+            styleToggleBtn(btns[j], sel);
         }
         return row;
     }
@@ -261,8 +258,7 @@ public class MainActivity extends Activity {
             b.setOnClickListener(v -> {
                 for (int j = 0; j < btns.length; j++) {
                     boolean sel = j == idx;
-                    btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-                    btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+                    styleToggleBtn(btns[j], sel);
                 }
                 onChange.accept(idx);
             });
@@ -273,8 +269,7 @@ public class MainActivity extends Activity {
         }
         for (int j = 0; j < btns.length; j++) {
             boolean sel = j == 0;
-            btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-            btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+            styleToggleBtn(btns[j], sel);
         }
         return box2;
     }
@@ -285,22 +280,22 @@ public class MainActivity extends Activity {
         ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels) {
             @Override public View getView(int pos, View convert, android.view.ViewGroup parent) {
                 TextView tv = (TextView) super.getView(pos, convert, parent);
-                tv.setTextColor(0xFF000000); tv.setTextSize(15);
+                tv.setTextColor(cText()); tv.setTextSize(15);
                 tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 tv.setPadding(dp(10), dp(12), dp(10), dp(12));
                 return tv;
             }
             @Override public View getDropDownView(int pos, View convert, android.view.ViewGroup parent) {
                 TextView tv = (TextView) super.getDropDownView(pos, convert, parent);
-                tv.setTextColor(0xFF000000); tv.setTextSize(16);
-                tv.setBackgroundColor(0xFFFFFFFF);
+                tv.setTextColor(cText()); tv.setTextSize(16);
+                tv.setBackgroundColor(cCard());
                 tv.setPadding(dp(12), dp(14), dp(12), dp(14));
                 return tv;
             }
         };
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(ad);
-        sp.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+        sp.setBackground(pillOutline(cBorderBtn()));
         sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) { onChange.accept(pos); }
             public void onNothingSelected(android.widget.AdapterView<?> p) {}
@@ -329,13 +324,13 @@ public class MainActivity extends Activity {
             final Work w = items.get(pos);
             LinearLayout row = new LinearLayout(MainActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setBackgroundColor(searchList && pos == selectedResult ? 0xFFBBBBBB : 0xFFFFFFFF);
+            row.setBackgroundColor(searchList && pos == selectedResult ? cSelRow() : cCard());
             row.setPadding(dp(10), dp(8), dp(12), dp(8));
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             // 行の高さは必ず4行分にそろえる（タイトル最大2行＋作者1行＋理由1行）
             TextView tv = new TextView(MainActivity.this);
             tv.setText(w.title);
-            tv.setTextColor(0xFF000000); tv.setTextSize(15);
+            tv.setTextColor(cText()); tv.setTextSize(15);
             tv.setMinLines(2); tv.setMaxLines(2);
             tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -345,13 +340,13 @@ public class MainActivity extends Activity {
             if (!w.site.isEmpty()) a.append(w.site).append(" ・ ");
             if (w.episodes > 0) a.append("全").append(w.episodes).append("話");
             av.setText(a.toString());
-            av.setTextColor(0xFF000000); av.setTextSize(15);
+            av.setTextColor(cText()); av.setTextSize(15);
             av.setSingleLine(true);
             av.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if (searchList && pos == selectedResult) av.setTypeface(null, android.graphics.Typeface.BOLD);
             TextView rv = new TextView(MainActivity.this);
             rv.setText(w.reason.isEmpty() ? "" : "おすすめ理由: " + w.reason);
-            rv.setTextSize(13); rv.setTextColor(0xFF444444);
+            rv.setTextSize(13); rv.setTextColor(cSub());
             rv.setMinLines(1); rv.setMaxLines(1);
             rv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             View.OnClickListener rowClick = v -> {
@@ -386,14 +381,70 @@ public class MainActivity extends Activity {
         b.setTextSize(13);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        b.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        b.setTextColor(0xFF000000);
+        styleOutlineBtn(b);
         b.setMinWidth(dp(44)); b.setMinHeight(dp(46));
         b.setPadding(dp(8), dp(4), dp(8), dp(4));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.leftMargin = dp(2);
         b.setLayoutParams(p);
         return b;
+    }
+
+    // ---- v2.1: 表示テーマ（モノクロ／カラー）の色と背景 ----
+    private boolean colorTheme() { return theme == 1; }
+    private int cBg() { return colorTheme() ? 0xFFEFF6FB : 0xFFFFFFFF; }
+    private int cCard() { return 0xFFFFFFFF; }
+    private int cBorder() { return colorTheme() ? 0xFFD7E5F0 : 0xFF8C8C8C; }
+    private int cBorderBtn() { return colorTheme() ? 0xFFC3D5E4 : 0xFF8C8C8C; }
+    private int cBorderStrong() { return colorTheme() ? 0xFF8EC3E8 : 0xFF222222; }
+    private int cPrimary() { return colorTheme() ? 0xFF2E6DA8 : 0xFF000000; }
+    private int cTonal() { return colorTheme() ? 0xFFD6EBF9 : 0xFFFFFFFF; }
+    private int cOnTonal() { return colorTheme() ? 0xFF1E4E73 : 0xFF000000; }
+    private int cText() { return colorTheme() ? 0xFF1E3446 : 0xFF000000; }
+    private int cSub() { return colorTheme() ? 0xFF7A93A6 : 0xFF555555; }
+    private int cLabel() { return colorTheme() ? 0xFF7A93A6 : 0xFF444444; }
+    private int cStar() { return colorTheme() ? 0xFFE3AC2C : 0xFF000000; }
+    private int cSelPill() { return 0xFFCDE9FB; }
+    private int cSelRow() { return colorTheme() ? 0xFFD6EBF9 : 0xFFE8E8E8; }
+
+    private android.graphics.drawable.GradientDrawable roundBg(int fill, int stroke, int strokeDp, int radiusDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(fill);
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), stroke);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+    /** カード背景（白地＋テーマ枠2dp＋角丸16dp） */
+    private android.graphics.drawable.GradientDrawable cardBg() {
+        return roundBg(cCard(), cBorder(), 2, 16);
+    }
+    /** ピル型の塗り背景 */
+    private android.graphics.drawable.GradientDrawable pillBg(int fill) {
+        return roundBg(fill, 0, 0, 999);
+    }
+    /** ピル型の枠線背景（白地＋指定色の枠2dp） */
+    private android.graphics.drawable.GradientDrawable pillOutline(int stroke) {
+        return roundBg(cCard(), stroke, 2, 999);
+    }
+    /** トグルボタン（選択=プライマリ塗り／非選択=白地＋枠）の見た目 */
+    private void styleToggleBtn(Button b, boolean sel) {
+        if (sel) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
+        else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
+    }
+    /** プライマリボタン（塗り・ピル型） */
+    private void stylePrimaryBtn(Button b) {
+        b.setBackground(pillBg(cPrimary()));
+        b.setTextColor(0xFFFFFFFF);
+    }
+    /** 枠線ボタン（白地・ピル型） */
+    private void styleOutlineBtn(Button b) {
+        b.setBackground(pillOutline(cBorderStrong()));
+        b.setTextColor(cText());
+    }
+    /** サブの塗りボタン（カラー=トーナル／モノクロ=黒枠の白地） */
+    private void styleTonalBtn(Button b) {
+        if (colorTheme()) { b.setBackground(pillBg(cTonal())); b.setTextColor(cOnTonal()); }
+        else { b.setBackground(pillOutline(0xFF000000)); b.setTextColor(0xFF000000); }
     }
 
     // ---- 電子ペーパー（モノクロ）向けUI部品 ----
@@ -414,10 +465,9 @@ public class MainActivity extends Activity {
     private TextView section(String s) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(17); t.setTextColor(0xFFFFFFFF);
+        t.setTextSize(20); t.setTextColor(cText());
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        t.setBackgroundColor(0xFF000000);
-        t.setPadding(dp(10), dp(6), dp(10), dp(6));
+        t.setPadding(dp(2), dp(6), dp(2), dp(2));
         t.setLayoutParams(lp(14, 8));
         return t;
     }
@@ -425,24 +475,23 @@ public class MainActivity extends Activity {
     private TextView label(String s) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(15); t.setTextColor(0xFF000000);
+        t.setTextSize(15); t.setTextColor(cLabel());
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         t.setLayoutParams(lp(8, 4));
         return t;
     }
 
     private void styleInput(EditText e) {
-        e.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        e.setTextColor(0xFF000000);
-        e.setHintTextColor(0xFF666666);
+        e.setBackground(roundBg(cCard(), cBorderBtn(), 2, 14));
+        e.setTextColor(cText());
+        e.setHintTextColor(cSub());
         e.setTextSize(17);
         e.setPadding(dp(12), dp(10), dp(12), dp(10));
         e.setLayoutParams(lp(0, 4));
     }
 
     private void styleButton(Button btn) {
-        btn.setBackground(box(0xFF000000, 0xFF000000, 2));
-        btn.setTextColor(0xFFFFFFFF);
+        stylePrimaryBtn(btn);
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btn.setTextSize(17);
         btn.setAllCaps(false);
@@ -452,8 +501,7 @@ public class MainActivity extends Activity {
 
     private Button conditionButton(String[] labels, java.util.function.IntConsumer onChange) {
         Button btn = new Button(this);
-        btn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        btn.setTextColor(0xFF000000);
+        styleOutlineBtn(btn);
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btn.setTextSize(15);
         btn.setAllCaps(false);
@@ -473,9 +521,9 @@ public class MainActivity extends Activity {
         return new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<>()) {
             @Override public View getView(int pos, View convert, android.view.ViewGroup parent) {
                 TextView tv = (TextView) super.getView(pos, convert, parent);
-                tv.setTextColor(0xFF000000);
+                tv.setTextColor(cText());
                 tv.setTextSize(16);
-                tv.setBackgroundColor(0xFFFFFFFF);
+                tv.setBackgroundColor(cCard());
                 tv.setPadding(dp(12), dp(10), dp(12), dp(10));
                 return tv;
             }
@@ -483,8 +531,8 @@ public class MainActivity extends Activity {
     }
 
     private void styleList(ListView lv) {
-        lv.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        lv.setDivider(new android.graphics.drawable.ColorDrawable(0xFF000000));
+        lv.setBackground(cardBg());
+        lv.setDivider(new android.graphics.drawable.ColorDrawable(cBorder()));
         lv.setDividerHeight(dp(1));
         lv.setPadding(dp(2), dp(2), dp(2), dp(2));
     }
@@ -492,6 +540,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         loadCategories();
+        theme = prefs().getInt("theme", 0);
         topScreen = buildTopScreen();
         importScreen = buildImportScreen();
         recommendScreen = buildRecommendScreen();
@@ -501,7 +550,8 @@ public class MainActivity extends Activity {
         helpScreen = buildHelpScreen();
         libraryScreen = buildLibraryScreen();
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
-        frame.setBackgroundColor(0xFFFFFFFF);
+        rootFrame = frame;
+        frame.setBackgroundColor(cBg());
         screenContainer = new android.widget.FrameLayout(this);
         frame.addView(screenContainer, new android.widget.FrameLayout.LayoutParams(-1, -1));
         frame.addView(buildBottomMenu(), bottomMenuParams());
@@ -518,8 +568,15 @@ public class MainActivity extends Activity {
             View[] screens = {topScreen, findScreen, historyScreen, libraryScreen, settingsScreen};
             for (int i = 0; i < 5; i++) {
                 boolean sel = screens[i] == v;
-                bottomBtns[i].setBackgroundColor(sel ? 0xFFFFFFFF : 0xFF000000);
-                bottomBtns[i].setTextColor(sel ? 0xFF000000 : 0xFFFFFFFF);
+                if (sel) {
+                    bottomBtns[i].setBackground(colorTheme() ? pillBg(cSelPill()) : pillOutline(cBorderStrong()));
+                    bottomBtns[i].setTextColor(cText());
+                    bottomBtns[i].setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                } else {
+                    bottomBtns[i].setBackgroundColor(0x00000000);
+                    bottomBtns[i].setTextColor(cSub());
+                    bottomBtns[i].setTypeface(android.graphics.Typeface.DEFAULT);
+                }
             }
         }
         if (v == topScreen) refreshTop();
@@ -538,8 +595,8 @@ public class MainActivity extends Activity {
     private View buildBottomMenu() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(0xFF000000);
-        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        bar.setBackgroundColor(cCard());
+        bar.setPadding(dp(4), dp(6), dp(4), dp(6));
         String[] labels = {"トップ", "さがす", "読書履歴", "書庫", "設定"};
         bottomBtns = new Button[5];
         for (int i = 0; i < 5; i++) {
@@ -553,7 +610,8 @@ public class MainActivity extends Activity {
                 idx == 0 ? topScreen : idx == 1 ? findScreen
                 : idx == 2 ? historyScreen : idx == 3 ? libraryScreen : settingsScreen));
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -1, 1);
-            lp2.leftMargin = dp(2); lp2.rightMargin = dp(2);
+            lp2.leftMargin = dp(3); lp2.rightMargin = dp(3);
+            lp2.topMargin = dp(4); lp2.bottomMargin = dp(4);
             bar.addView(btn, lp2);
             bottomBtns[i] = btn;
         }
@@ -569,7 +627,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(16); root.setPadding(pad, pad, pad, dp(84));
-        root.setBackgroundColor(0xFFFFFFFF);
+        root.setBackgroundColor(cBg());
         return root;
     }
 
@@ -583,8 +641,8 @@ public class MainActivity extends Activity {
     private Button gridButton(String text, String sub) {
         Button btn = new Button(this);
         btn.setText(text + "\n" + sub);
-        btn.setBackground(box(0xFF000000, 0xFF000000, 2));
-        btn.setTextColor(0xFFFFFFFF);
+        btn.setBackground(cardBg());
+        btn.setTextColor(cText());
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btn.setTextSize(18);
         btn.setAllCaps(false);
@@ -599,8 +657,8 @@ public class MainActivity extends Activity {
     private Button menuButton(String text, String sub) {
         Button btn = new Button(this);
         btn.setText(text + "\n" + sub);
-        btn.setBackground(box(0xFF000000, 0xFF000000, 2));
-        btn.setTextColor(0xFFFFFFFF);
+        btn.setBackground(cardBg());
+        btn.setTextColor(cText());
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btn.setTextSize(22);
         btn.setAllCaps(false);
@@ -615,8 +673,7 @@ public class MainActivity extends Activity {
     private Button backButton() {
         Button btn = new Button(this);
         btn.setText("← トップへ戻る");
-        btn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        btn.setTextColor(0xFF000000);
+        styleOutlineBtn(btn);
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btn.setTextSize(16);
         btn.setAllCaps(false);
@@ -666,22 +723,22 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("黒猫小説リーダー");
-        title.setTextSize(26); title.setTextColor(0xFF000000);
+        title.setTextSize(26); title.setTextColor(cText());
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setGravity(android.view.Gravity.CENTER);
         root.addView(title);
 
         TextView desc = new TextView(this);
         desc.setText("なろう／カクヨムの小説を、縦書きEPUBで読もう");
-        desc.setTextSize(15); desc.setTextColor(0xFF222222);
+        desc.setTextSize(15); desc.setTextColor(cSub());
         desc.setGravity(android.view.Gravity.CENTER);
         desc.setLayoutParams(lp(2, 8));
         root.addView(desc);
 
         topStats = new TextView(this);
-        topStats.setTextSize(15); topStats.setTextColor(0xFF000000);
+        topStats.setTextSize(15); topStats.setTextColor(cText());
         topStats.setGravity(android.view.Gravity.CENTER);
-        topStats.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        topStats.setBackground(cardBg());
         topStats.setPadding(dp(10), dp(10), dp(10), dp(10));
         topStats.setLayoutParams(lp(0, 8));
         root.addView(topStats);
@@ -709,6 +766,8 @@ public class MainActivity extends Activity {
         Button helpBtn = new Button(this);
         helpBtn.setText("使い方");
         styleButton(helpBtn);
+        helpBtn.setBackground(cardBg());
+        helpBtn.setTextColor(cText());
         helpBtn.setTextSize(18);
         helpBtn.setLayoutParams(lp(8, 4));
         helpBtn.setOnClickListener(v -> showScreen(helpScreen));
@@ -720,13 +779,13 @@ public class MainActivity extends Activity {
                 .getPackageInfo(getPackageName(), 0).versionName);
         } catch (Exception e) { ver.setText(""); }
         ver.setTextSize(14);
-        ver.setTextColor(0xFF000000);
+        ver.setTextColor(cText());
         ver.setGravity(android.view.Gravity.CENTER);
         ver.setPadding(0, dp(10), 0, 0);
         root.addView(ver);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.setBackgroundColor(cBg());
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         return scroll;
     }
@@ -734,7 +793,7 @@ public class MainActivity extends Activity {
     private TextView helpText(String s) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(15); t.setTextColor(0xFF000000);
+        t.setTextSize(15); t.setTextColor(cText());
         t.setLineSpacing(0, 1.3f);
         t.setPadding(dp(4), dp(2), dp(4), dp(8));
         return t;
@@ -771,6 +830,9 @@ public class MainActivity extends Activity {
         root.addView(section("AIの設定（任意）"));
         root.addView(helpText("AIを使うと、好みの分析とおすすめの並べ替えが賢くなります。使わなくても、他の機能は全部動きます。\n1. 「設定」タブでAIの種類を選びます（Geminiは無料枠があります。OpenAIとClaudeのAPIは有料です）\n2. 各社のサイトでAPIキーを発行し、貼り付けて「APIキー・モデルを保存」を押します。キーはこの端末の中だけに保存されます\n3. 「利用可能なモデルを取得（AIに聞く）」を押すと、今使えるモデルが一覧で出ます。太字の「（おすすめ）」が目安です\n・「AIで好みを抽出」: お気に入りから好みの傾向を文章にします\n・「AI検索」: おすすめの候補をAIが並べ替えます"));
 
+        root.addView(section("画面の配色（表示テーマ）"));
+        root.addView(helpText("「設定」タブの「表示テーマ」で、画面の配色を切り替えられます。\n・モノクロ: 白黒の配色です。モノクロの電子ペーパーでも枠線やボタンが見やすいように調整してあります\n・カラー: 明るいブルー基調の配色です。カラー対応のBOOXでは色が付きます（モノクロ機ではグレーの濃淡で表示されます）\n切り替えると、その場で全画面に反映されます。"));
+
         root.addView(section("困ったとき"));
         root.addView(helpText("・ダウンロードが途中で止まる: BOOXの設定で、このアプリの「フリーズ」を解除し、電池の最適化を外してください\n・AIでエラーが出る: モデルが提供終了になっている可能性があります。「利用可能なモデルを取得」で、太字のおすすめに切り替えてください\n・本の組版が古いまま: EPUBは保存した時点の内容です。新しい表示で読み直したいときは、もう一度ダウンロードしてください\n・「…」「――」「＜＞」が横向きに見える: 古い変換で保存されたEPUBです。もう一度ダウンロードすると、縦書き用の字形で保存し直されます\n・アプリの更新は必ず「上書きインストール」で。アンインストールすると、保存した本が消えてしまいます"));
 
@@ -782,7 +844,7 @@ public class MainActivity extends Activity {
         root.addView(back2);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.setBackgroundColor(cBg());
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         return scroll;
     }
@@ -802,7 +864,7 @@ public class MainActivity extends Activity {
             public View getView(int pos, View convert, android.view.ViewGroup parent) {
                 LinearLayout row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setBackgroundColor(0xFFFFFFFF);
+                row.setBackgroundColor(cCard());
                 row.setPadding(dp(6), dp(4), dp(6), dp(4));
                 row.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 // 行の高さをそろえる（タイトル最大2行＋属性最大2行）
@@ -815,13 +877,13 @@ public class MainActivity extends Activity {
                 col.setPadding(dp(6), dp(6), dp(6), dp(6));
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(ttl);
-                tv.setTextColor(0xFF000000); tv.setTextSize(16);
+                tv.setTextColor(cText()); tv.setTextSize(16);
                 tv.setMinLines(2); tv.setMaxLines(2);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(tv);
                 TextView av = new TextView(MainActivity.this);
                 av.setText(atr);
-                av.setTextColor(0xFF000000); av.setTextSize(14);
+                av.setTextColor(cText()); av.setTextSize(14);
                 av.setMinLines(2); av.setMaxLines(2);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(av);
@@ -831,7 +893,7 @@ public class MainActivity extends Activity {
                     final boolean fav = "お気に入り".equals(categoryOf(f));
                     Button star = new Button(MainActivity.this);
                     star.setText(fav ? "★" : "☆");
-                    star.setTextSize(28); star.setTextColor(0xFF000000);
+                    star.setTextSize(28); star.setTextColor(cStar());
                     star.setBackgroundColor(0x00000000);
                     star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
                     star.setPadding(0, 0, 0, 0);
@@ -859,7 +921,7 @@ public class MainActivity extends Activity {
                     row.addView(star);
                     Button read = new Button(MainActivity.this);
                     read.setText("📖");
-                    read.setTextSize(24); read.setTextColor(0xFF000000);
+                    read.setTextSize(24); read.setTextColor(cText());
                     read.setBackgroundColor(0x00000000);
                     read.setMinWidth(dp(56)); read.setMinHeight(dp(56));
                     read.setPadding(0, 0, 0, 0);
@@ -907,6 +969,7 @@ public class MainActivity extends Activity {
         Button kakuBtn = new Button(this);
         kakuBtn.setText("カクヨム検索");
         styleButton(kakuBtn);
+        styleTonalBtn(kakuBtn);
         kakuBtn.setOnClickListener(v -> startSearch(false));
         LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(0, -2, 1);
         kp.leftMargin = dp(6);
@@ -938,9 +1001,9 @@ public class MainActivity extends Activity {
         root.addView(section("② ダウンロード"));
         targetInfo = new TextView(this);
         targetInfo.setText("選択中: なし（上のリストで小説をタップしてください）");
-        targetInfo.setTextSize(15); targetInfo.setTextColor(0xFF000000);
+        targetInfo.setTextSize(15); targetInfo.setTextColor(cText());
         targetInfo.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        targetInfo.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        targetInfo.setBackground(cardBg());
         targetInfo.setPadding(dp(10), dp(8), dp(10), dp(8));
         targetInfo.setLayoutParams(lp(6, 4));
         root.addView(targetInfo);
@@ -963,8 +1026,7 @@ public class MainActivity extends Activity {
 
         cancelBtn = new Button(this);
         cancelBtn.setText("ダウンロード中止");
-        cancelBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        cancelBtn.setTextColor(0xFF000000);
+        styleOutlineBtn(cancelBtn);
         cancelBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         cancelBtn.setTextSize(16); cancelBtn.setAllCaps(false);
         cancelBtn.setMinHeight(dp(52));
@@ -989,8 +1051,8 @@ public class MainActivity extends Activity {
 
         status = new TextView(this);
         status.setText("待機中");
-        status.setTextSize(15); status.setTextColor(0xFF000000);
-        status.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        status.setTextSize(15); status.setTextColor(cText());
+        status.setBackground(cardBg());
         status.setPadding(dp(10), dp(8), dp(10), dp(8));
         status.setLayoutParams(lp(6, 4));
         root.addView(status);
@@ -1004,7 +1066,7 @@ public class MainActivity extends Activity {
         root.addView(dlProgress);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.setBackgroundColor(cBg());
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         importScroll = scroll;
         return scroll;
@@ -1078,8 +1140,7 @@ public class MainActivity extends Activity {
             int n = counts == null ? 0 : counts.getOrDefault(cat, 0);
             chip.setText(cat + "（" + n + "）");
             boolean sel = cat.equals(selectedCategory);
-            chip.setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-            chip.setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+            styleToggleBtn(chip, sel);
             chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             chip.setTextSize(16);
             chip.setAllCaps(false);
@@ -1103,8 +1164,7 @@ public class MainActivity extends Activity {
         }
         Button add = new Button(this);
         add.setText("＋ カテゴリ追加");
-        add.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        add.setTextColor(0xFF000000);
+        styleOutlineBtn(add);
         add.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         add.setTextSize(16);
         add.setAllCaps(false);
@@ -1651,7 +1711,7 @@ public class MainActivity extends Activity {
         if (meta.length() > 0) {
             TextView mt = new TextView(this);
             mt.setText(meta.toString().trim());
-            mt.setTextSize(15); mt.setTextColor(0xFF000000);
+            mt.setTextSize(15); mt.setTextColor(cText());
             mt.setGravity(android.view.Gravity.CENTER);
             dlgBox.addView(mt);
         }
@@ -1659,7 +1719,7 @@ public class MainActivity extends Activity {
             // あらすじ以下は左寄せ（中央寄せは読みにくいため。野中さんの指定）
             TextView st = new TextView(this);
             st.setText("あらすじ:\n" + w.story);
-            st.setTextSize(15); st.setTextColor(0xFF000000);
+            st.setTextSize(15); st.setTextColor(cText());
             st.setGravity(android.view.Gravity.START);
             st.setPadding(0, dp(12), 0, 0);
             dlgBox.addView(st);
@@ -1667,7 +1727,7 @@ public class MainActivity extends Activity {
         if (meta.length() == 0 && w.story.isEmpty()) {
             TextView nt = new TextView(this);
             nt.setText("情報がありません");
-            nt.setTextSize(15); nt.setTextColor(0xFF000000);
+            nt.setTextSize(15); nt.setTextColor(cText());
             nt.setGravity(android.view.Gravity.CENTER);
             dlgBox.addView(nt);
         }
@@ -1676,8 +1736,7 @@ public class MainActivity extends Activity {
             Button delBtn = new Button(this);
             delBtn.setText("この本を削除");
             delBtn.setTextSize(15);
-            delBtn.setTextColor(0xFF000000);
-            delBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+            styleOutlineBtn(delBtn);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             dlp.topMargin = dp(16);
@@ -2378,7 +2437,7 @@ public class MainActivity extends Activity {
         root.addView(dlPanel);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.setBackgroundColor(cBg());
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         findScroll = scroll;
         setFindMode(false);
@@ -2414,8 +2473,7 @@ public class MainActivity extends Activity {
         Button next = new Button(this);
         next.setText("▼ 次へ");
         for (Button b : new Button[]{prev, next}) {
-            b.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-            b.setTextColor(0xFF000000);
+            styleOutlineBtn(b);
             b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             b.setTextSize(15); b.setAllCaps(false);
             b.setMinHeight(dp(48));
@@ -2491,8 +2549,7 @@ public class MainActivity extends Activity {
         if (recPanel != null) recPanel.setVisibility(rec ? View.VISIBLE : View.GONE);
         if (modeBtns != null) for (int i = 0; i < 2; i++) {
             boolean sel = (i == 1) == rec;
-            modeBtns[i].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-            modeBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+            styleToggleBtn(modeBtns[i], sel);
         }
         if (findScroll != null) findScroll.post(() -> findScroll.scrollTo(0, 0));
     }
@@ -2501,15 +2558,15 @@ public class MainActivity extends Activity {
         LinearLayout root = screenRoot();
         root.addView(section("おすすめ（好みを学習して探す）"));
         recInfo = new TextView(this);
-        recInfo.setTextSize(15); recInfo.setTextColor(0xFF000000);
+        recInfo.setTextSize(15); recInfo.setTextColor(cText());
         root.addView(recInfo);
         root.addView(label("あなたの好みタグ（タップで学習から外す）"));
         tagBox = new LinearLayout(this);
         tagBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(tagBox);
         recProfileView = new TextView(this);
-        recProfileView.setTextSize(14); recProfileView.setTextColor(0xFF222222);
-        recProfileView.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        recProfileView.setTextSize(14); recProfileView.setTextColor(cText());
+        recProfileView.setBackground(cardBg());
         recProfileView.setPadding(dp(10), dp(8), dp(10), dp(8));
         recProfileView.setLayoutParams(lp(6, 4));
         root.addView(recProfileView);
@@ -2527,7 +2584,7 @@ public class MainActivity extends Activity {
         root.addView(upd);
 
         recStatus = new TextView(this);
-        recStatus.setTextSize(14); recStatus.setTextColor(0xFF000000);
+        recStatus.setTextSize(14); recStatus.setTextColor(cText());
         root.addView(recStatus);
 
         ListView lv = new ListView(this);
@@ -2542,11 +2599,11 @@ public class MainActivity extends Activity {
 
         TextView aiNote = new TextView(this);
         aiNote.setText("AIの種類とAPIキーは「設定」タブで変更できます");
-        aiNote.setTextSize(13); aiNote.setTextColor(0xFF444444);
+        aiNote.setTextSize(13); aiNote.setTextColor(cSub());
         root.addView(aiNote);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.setBackgroundColor(cBg());
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         recScroll = scroll;
         return scroll;
@@ -2591,8 +2648,7 @@ public class MainActivity extends Activity {
                     chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                     chip.setAllCaps(false);
                     chip.setMinHeight(dp(48));
-                    chip.setBackground(box(on ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-                    chip.setTextColor(on ? 0xFFFFFFFF : 0xFF000000);
+                    styleToggleBtn(chip, on);
                     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
                     cp.leftMargin = dp(2); cp.rightMargin = dp(2);
                     chip.setLayoutParams(cp);
@@ -2610,7 +2666,7 @@ public class MainActivity extends Activity {
                 if (p.topTags.isEmpty()) {
                     TextView tv = new TextView(MainActivity.this);
                     tv.setText("まだタグが集まっていません");
-                    tv.setTextSize(14); tv.setTextColor(0xFF444444);
+                    tv.setTextSize(14); tv.setTextColor(cSub());
                     tagBox.addView(tv);
                 }
                 StringBuilder sb = new StringBuilder();
@@ -3004,7 +3060,7 @@ public class MainActivity extends Activity {
                             tv.setText(isRec ? item + "（おすすめ）" : item);
                             tv.setTypeface(isRec ? android.graphics.Typeface.DEFAULT_BOLD
                                 : android.graphics.Typeface.DEFAULT);
-                            tv.setTextColor(0xFF000000);
+                            tv.setTextColor(cText());
                             return tv;
                         }
                     };
@@ -3089,8 +3145,7 @@ public class MainActivity extends Activity {
         if (providerBtns == null) return;
         for (int i = 0; i < 3; i++) {
             boolean sel = i == aiProvider;
-            providerBtns[i].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-            providerBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+            styleToggleBtn(providerBtns[i], sel);
         }
     }
 
@@ -3294,7 +3349,7 @@ public class MainActivity extends Activity {
         LinearLayout root = screenRoot();
         root.addView(section("読書履歴（タップで管理）"));
         historyInfo = new TextView(this);
-        historyInfo.setTextSize(15); historyInfo.setTextColor(0xFF000000);
+        historyInfo.setTextSize(15); historyInfo.setTextColor(cText());
         root.addView(historyInfo);
         histFavBar = new LinearLayout(this);
         histFavBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -3318,7 +3373,7 @@ public class MainActivity extends Activity {
                 w.fav = historyFavs.get(pos);
                 LinearLayout row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setBackgroundColor(0xFFFFFFFF);
+                row.setBackgroundColor(cCard());
                 row.setPadding(dp(6), dp(4), dp(6), dp(4));
                 row.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 // 行の高さをそろえる（タイトル最大2行＋作者1行）
@@ -3327,7 +3382,7 @@ public class MainActivity extends Activity {
                 col.setPadding(dp(6), dp(6), dp(6), dp(6));
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(w.title);
-                tv.setTextColor(0xFF000000); tv.setTextSize(15);
+                tv.setTextColor(cText()); tv.setTextSize(15);
                 tv.setMinLines(2); tv.setMaxLines(2);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(tv);
@@ -3337,14 +3392,14 @@ public class MainActivity extends Activity {
                 if (!w.site.isEmpty()) a.append(w.site);
                 if (!w.genre.isEmpty()) a.append(" ・ ").append(w.genre);
                 av.setText(a.toString());
-                av.setTextColor(0xFF000000); av.setTextSize(15);
+                av.setTextColor(cText()); av.setTextSize(15);
                 av.setSingleLine(true);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(av);
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
                 Button star = new Button(MainActivity.this);
                 star.setText(w.fav ? "★" : "☆");
-                star.setTextSize(28); star.setTextColor(0xFF000000);
+                star.setTextSize(28); star.setTextColor(cStar());
                 star.setBackgroundColor(0x00000000);
                 star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
                 star.setPadding(0, 0, 0, 0);
@@ -3357,7 +3412,7 @@ public class MainActivity extends Activity {
                 row.addView(star);
                 Button icon = new Button(MainActivity.this);
                 icon.setText(w.inLib ? "📖" : "⬇");
-                icon.setTextSize(24); icon.setTextColor(0xFF000000);
+                icon.setTextSize(24); icon.setTextColor(cText());
                 icon.setBackgroundColor(0x00000000);
                 icon.setMinWidth(dp(56)); icon.setMinHeight(dp(56));
                 icon.setPadding(0, 0, 0, 0);
@@ -3457,8 +3512,7 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setMinHeight(dp(48));
         b.setPadding(dp(14), dp(6), dp(14), dp(6));
-        b.setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
-        b.setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+        styleToggleBtn(b, sel);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
@@ -3545,13 +3599,74 @@ public class MainActivity extends Activity {
             }).show();
     }
 
+    /** 表示テーマの切替トグル（モノクロ／カラー） */
+    private LinearLayout themeToggle() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(lp(0, 6));
+        themeBtns = new Button[2];
+        String[] labels = {"モノクロ", "カラー"};
+        for (int i = 0; i < 2; i++) {
+            Button b = new Button(this);
+            b.setText(labels[i]);
+            b.setTextSize(15);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(52));
+            final int idx = i;
+            b.setOnClickListener(v -> {
+                if (theme != idx) {
+                    theme = idx;
+                    prefs().edit().putInt("theme", theme).apply();
+                    rebuildScreens();
+                }
+            });
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) bp.leftMargin = dp(4);
+            if (i < 1) bp.rightMargin = dp(4);
+            row.addView(b, bp);
+            themeBtns[i] = b;
+        }
+        refreshThemeToggle();
+        return row;
+    }
+
+    private void refreshThemeToggle() {
+        if (themeBtns == null) return;
+        for (int i = 0; i < 2; i++) styleToggleBtn(themeBtns[i], i == theme);
+    }
+
+    /** テーマ切替: 全画面を作り直して即反映する（表示中だった画面に戻す） */
+    private void rebuildScreens() {
+        int idx = currentScreen == findScreen ? 1
+            : currentScreen == historyScreen ? 2
+            : currentScreen == libraryScreen ? 3
+            : currentScreen == settingsScreen ? 4
+            : currentScreen == helpScreen ? 5 : 0;
+        if (rootFrame != null) rootFrame.setBackgroundColor(cBg());
+        topScreen = buildTopScreen();
+        importScreen = buildImportScreen();
+        recommendScreen = buildRecommendScreen();
+        findScreen = buildFindScreen();
+        historyScreen = buildHistoryScreen();
+        settingsScreen = buildSettingsScreen();
+        helpScreen = buildHelpScreen();
+        libraryScreen = buildLibraryScreen();
+        showScreen(idx == 1 ? findScreen : idx == 2 ? historyScreen
+            : idx == 3 ? libraryScreen : idx == 4 ? settingsScreen
+            : idx == 5 ? helpScreen : topScreen);
+    }
+
     private View buildSettingsScreen() {
         LinearLayout root = screenRoot();
         root.addView(section("設定"));
+        root.addView(section("表示テーマ"));
+        root.addView(label("画面の配色（タップで切替）"));
+        root.addView(themeToggle());
         root.addView(section("AI連携（任意）"));
         aiProfileView = new TextView(this);
-        aiProfileView.setTextSize(14); aiProfileView.setTextColor(0xFF222222);
-        aiProfileView.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        aiProfileView.setTextSize(14); aiProfileView.setTextColor(cText());
+        aiProfileView.setBackground(cardBg());
         aiProfileView.setPadding(dp(10), dp(8), dp(10), dp(8));
         aiProfileView.setLayoutParams(lp(6, 4));
         root.addView(aiProfileView);
@@ -3571,8 +3686,7 @@ public class MainActivity extends Activity {
         root.addView(label("AIの種類（タップで切替）"));
         aiProviderBtn = new Button(this);
         aiProviderBtn.setVisibility(View.GONE); // v4.5: トグルボタンに置き換え
-        aiProviderBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
-        aiProviderBtn.setTextColor(0xFF000000);
+        styleOutlineBtn(aiProviderBtn);
         aiProviderBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         aiProviderBtn.setTextSize(15); aiProviderBtn.setAllCaps(false);
         aiProviderBtn.setMinHeight(dp(48));
@@ -3635,12 +3749,12 @@ public class MainActivity extends Activity {
             ver.setText("黒猫小説リーダー バージョン " + getPackageManager()
                 .getPackageInfo(getPackageName(), 0).versionName);
         } catch (Exception e) { ver.setText(""); }
-        ver.setTextSize(14); ver.setTextColor(0xFF000000);
+        ver.setTextSize(14); ver.setTextColor(cText());
         ver.setPadding(0, dp(18), 0, 0);
         root.addView(ver);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.setBackgroundColor(cBg());
         scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         return scroll;
     }
