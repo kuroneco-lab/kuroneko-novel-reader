@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private ArrayAdapter<String> adapter;
     private volatile boolean running = false;
     private android.os.PowerManager.WakeLock wakeLock;
-    private View topScreen, importScreen, libraryScreen, recommendScreen, historyScreen, settingsScreen, currentScreen;
+    private View topScreen, importScreen, libraryScreen, recommendScreen, historyScreen, settingsScreen, currentScreen, helpScreen;
     private android.widget.FrameLayout screenContainer;
     private Button[] bottomBtns;
     private LinearLayout categoryBar;
@@ -338,7 +338,7 @@ public class MainActivity extends Activity {
             if (!w.site.isEmpty()) a.append(w.site).append(" ・ ");
             if (w.episodes > 0) a.append("全").append(w.episodes).append("話");
             if (a.length() > 0) t.append("\n").append(a);
-            if (!w.reason.isEmpty()) t.append("\nおすすめ理由: ").append(w.reason);
+
             tv.setText(t.toString());
             tv.setTextColor(0xFF000000); tv.setTextSize(15);
             if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -349,7 +349,20 @@ public class MainActivity extends Activity {
             tv.setOnClickListener(rowClick);
             row.setOnClickListener(rowClick);
             tv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
-            row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(tv, new LinearLayout.LayoutParams(-1, -2));
+            if (!w.reason.isEmpty()) {
+                TextView rv = new TextView(MainActivity.this);
+                rv.setText("おすすめ理由: " + w.reason);
+                rv.setTextSize(13); rv.setTextColor(0xFF444444);
+                rv.setMaxLines(2);
+                rv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                rv.setOnClickListener(rowClick);
+                rv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
+                col.addView(rv, new LinearLayout.LayoutParams(-1, -2));
+            }
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(starButton(w, this));
             Button read = smallRowButton("既読");
             read.setOnClickListener(v -> onWorkAction(w, false, this));
@@ -476,6 +489,7 @@ public class MainActivity extends Activity {
         findScreen = buildFindScreen();
         historyScreen = buildHistoryScreen();
         settingsScreen = buildSettingsScreen();
+        helpScreen = buildHelpScreen();
         libraryScreen = buildLibraryScreen();
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         frame.setBackgroundColor(0xFFFFFFFF);
@@ -636,7 +650,7 @@ public class MainActivity extends Activity {
         android.widget.ImageView icon = new android.widget.ImageView(this);
         int iconId = getResources().getIdentifier("ic_launcher", "mipmap", getPackageName());
         if (iconId != 0) icon.setImageResource(iconId);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(110), dp(110));
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(92), dp(92));
         ip.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         ip.topMargin = dp(12); ip.bottomMargin = dp(4);
         root.addView(icon, ip);
@@ -663,33 +677,33 @@ public class MainActivity extends Activity {
         topStats.setLayoutParams(lp(0, 8));
         root.addView(topStats);
 
-        // 2列グリッド（スクロールなしで使える配置）
+        // 2列グリッド×2段（さがす／書庫／読書履歴／設定）
+        // 「おすすめ」はさがす画面内と下部タブから開けるため、トップには置かない（野中さんの指示で削除）
         LinearLayout grow1 = gridRow();
         Button importBtn = gridButton("さがす", "検索／おすすめ");
         importBtn.setOnClickListener(v -> { setFindMode(false); showScreen(findScreen); });
         grow1.addView(importBtn);
-        Button recBtn = gridButton("おすすめ", "好みを学習");
-        recBtn.setOnClickListener(v -> { setFindMode(true); showScreen(findScreen); });
-        grow1.addView(recBtn);
+        Button libraryBtn = gridButton("書庫", "保存済みEPUB");
+        libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
+        grow1.addView(libraryBtn);
         root.addView(grow1);
 
         LinearLayout grow2 = gridRow();
-        Button libraryBtn = gridButton("書庫", "保存済みEPUB");
-        libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
-        grow2.addView(libraryBtn);
         Button histBtn = gridButton("読書履歴", "読んだ本の管理");
         histBtn.setOnClickListener(v -> showScreen(historyScreen));
         grow2.addView(histBtn);
-        root.addView(grow2);
-
-        LinearLayout grow3 = gridRow();
-        topLastBtn = gridButton("前回の本", "まだありません");
-        topLastBtn.setOnClickListener(v -> { if (topLastFile != null) openBook(topLastFile); });
-        grow3.addView(topLastBtn);
         Button setBtn = gridButton("設定", "AI・データ管理");
         setBtn.setOnClickListener(v -> showScreen(settingsScreen));
-        grow3.addView(setBtn);
-        root.addView(grow3);
+        grow2.addView(setBtn);
+        root.addView(grow2);
+
+        Button helpBtn = new Button(this);
+        helpBtn.setText("使い方");
+        styleButton(helpBtn);
+        helpBtn.setTextSize(18);
+        helpBtn.setLayoutParams(lp(8, 4));
+        helpBtn.setOnClickListener(v -> showScreen(helpScreen));
+        root.addView(helpBtn);
 
         TextView ver = new TextView(this);
         try {
@@ -699,8 +713,64 @@ public class MainActivity extends Activity {
         ver.setTextSize(14);
         ver.setTextColor(0xFF000000);
         ver.setGravity(android.view.Gravity.CENTER);
-        ver.setPadding(0, dp(18), 0, 0);
+        ver.setPadding(0, dp(10), 0, 0);
         root.addView(ver);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(0xFFFFFFFF);
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        return scroll;
+    }
+
+    private TextView helpText(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(15); t.setTextColor(0xFF000000);
+        t.setLineSpacing(0, 1.3f);
+        t.setPadding(dp(4), dp(2), dp(4), dp(8));
+        return t;
+    }
+
+    private View buildHelpScreen() {
+        LinearLayout root = screenRoot();
+        root.addView(section("使い方"));
+        Button back1 = new Button(this);
+        back1.setText("← トップへ戻る");
+        styleButton(back1);
+        back1.setLayoutParams(lp(4, 4));
+        back1.setOnClickListener(v -> showScreen(topScreen));
+        root.addView(back1);
+
+        root.addView(section("このアプリでできること"));
+        root.addView(helpText("「小説家になろう」と「カクヨム」の小説を全話ダウンロードして、縦書きのEPUBで保存します。保存した本はBOOX標準のリーダーで読めます。お気に入りや既読の記録から好みを学習して、新しい作品をおすすめする機能もあります。"));
+
+        root.addView(section("小説を探して保存する"));
+        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果をタップすると選ばれて、下の「②ダウンロード」に作品名が出ます\n4. 「ダウンロード」を押すと全話を取得してEPUBで保存します。話数が多いと時間がかかります。終わるまで画面を閉じないでください\n5. 保存が終わると、自動でリーダーが開きます\n\n作品のURLが分かっているときは、「①URLから取り込む」に貼っても保存できます。"));
+
+        root.addView(section("結果一覧のボタン"));
+        root.addView(helpText("・タップ: ダウンロードする作品として選びます\n・長押し: あらすじなどの書籍情報が出ます\n・★／☆: お気に入りの登録と解除（好みの学習に使います）\n・既読: 読んだことにします（おすすめに出なくなります）\n・▲前へ／▼次へ: 一覧を1画面分ずつ送ります"));
+
+        root.addView(section("おすすめの使い方"));
+        root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や既読を間違えて押したときは、「読書履歴」の画面で直せます"));
+
+        root.addView(section("書庫の使い方"));
+        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするとリーダーで開きます\n・本を長押しすると、書籍情報の表示と、カテゴリへの移動ができます"));
+
+        root.addView(section("読書履歴"));
+        root.addView(helpText("読んだ本とお気に入りの記録です。書庫から本を消しても、履歴は残ります。\n・📖 の本は書庫にあります。タップでリーダーを開きます\n・⬇ の本は書庫にありません。「さがす」へ移動してダウンロードできます\n・★の付け外しは、書庫の「お気に入り」カテゴリとも連動します"));
+
+        root.addView(section("AIの設定（任意）"));
+        root.addView(helpText("AIを使うと、好みの分析とおすすめの並べ替えが賢くなります。使わなくても、他の機能は全部動きます。\n1. 「設定」タブでAIの種類を選びます（Geminiは無料枠があります。OpenAIとClaudeのAPIは有料です）\n2. 各社のサイトでAPIキーを発行し、貼り付けて「APIキー・モデルを保存」を押します。キーはこの端末の中だけに保存されます\n3. 「利用可能なモデルを取得（AIに聞く）」を押すと、今使えるモデルが一覧で出ます。太字の「（おすすめ）」が目安です\n・「AIで好みを抽出」: お気に入りから好みの傾向を文章にします\n・「AI検索」: おすすめの候補をAIが並べ替えます"));
+
+        root.addView(section("困ったとき"));
+        root.addView(helpText("・ダウンロードが途中で止まる: BOOXの設定で、このアプリの「フリーズ」を解除し、電池の最適化を外してください\n・AIでエラーが出る: モデルが提供終了になっている可能性があります。「利用可能なモデルを取得」で、太字のおすすめに切り替えてください\n・本の組版が古いまま: EPUBは保存した時点の内容です。新しい表示で読み直したいときは、もう一度ダウンロードしてください\n・アプリの更新は必ず「上書きインストール」で。アンインストールすると、保存した本が消えてしまいます"));
+
+        Button back2 = new Button(this);
+        back2.setText("← トップへ戻る");
+        styleButton(back2);
+        back2.setLayoutParams(lp(8, 8));
+        back2.setOnClickListener(v -> showScreen(topScreen));
+        root.addView(back2);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFFFFFFFF);
@@ -1390,6 +1460,7 @@ public class MainActivity extends Activity {
         if (pos < 0 || pos >= resultWorks.size()) return;
         selectedResult = pos;
         resultAdapter.notifyDataSetChanged();
+        snapListHeight(resultView, 4);
         Work w = resultWorks.get(pos);
         urlInput.setText(w.url);
         showDownloadTarget(w);
@@ -1480,6 +1551,8 @@ public class MainActivity extends Activity {
                     resultWorks.clear(); resultWorks.addAll(filtered);
                     selectedResult = -1;
                     resultAdapter.notifyDataSetChanged();
+                    snapListHeight(resultView, 4);
+        snapListHeight(resultView, 4);
                     setStatus(filtered.isEmpty() ? "見つかりませんでした（履歴にある作品は除いています）" :
                         filtered.size() + "件見つかりました" + (sk > 0 ? "（履歴にある" + sk + "件を除きました）" : "")
                         + "。作品をタップしてください");
@@ -2174,6 +2247,30 @@ public class MainActivity extends Activity {
         if (lp2 != null) { lp2.height = Math.max(total, dp(60)); lv.setLayoutParams(lp2); }
     }
 
+    /** 枠つきリストの高さを行の区切りに合わせる（行の途中で切れないように） */
+    private void snapListHeight(ListView lv, int maxRows) {
+        android.widget.ListAdapter a = lv.getAdapter();
+        if (a == null || a.getCount() == 0) return;
+        lv.post(() -> {
+            int w = lv.getWidth();
+            if (w <= 0) w = getResources().getDisplayMetrics().widthPixels - dp(36);
+            int widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+                w, android.view.View.MeasureSpec.EXACTLY);
+            int heightSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+                0, android.view.View.MeasureSpec.UNSPECIFIED);
+            int total = lv.getPaddingTop() + lv.getPaddingBottom();
+            int n = Math.min(maxRows, a.getCount());
+            for (int i = 0; i < n; i++) {
+                View item = a.getView(i, null, lv);
+                item.measure(widthSpec, heightSpec);
+                total += item.getMeasuredHeight();
+            }
+            if (n > 1) total += lv.getDividerHeight() * (n - 1);
+            android.view.ViewGroup.LayoutParams lp2 = lv.getLayoutParams();
+            if (lp2 != null && total > 0) { lp2.height = total; lv.setLayoutParams(lp2); }
+        });
+    }
+
     private void setFindMode(boolean rec) {
         findModeRec = rec;
         if (searchPanel != null) searchPanel.setVisibility(rec ? View.GONE : View.VISIBLE);
@@ -2352,6 +2449,7 @@ public class MainActivity extends Activity {
                 for (Work x : recWorks) x.fav = fk.contains(x.key);
             }
             recAdapter.notifyDataSetChanged();
+            snapListHeight(recListView, 4);
             long last = prefs().getLong("recCacheTime", 0);
             if (last > 0) setRecStatus("前回のおすすめ: " + new java.text.SimpleDateFormat(
                 "M月d日 HH:mm", java.util.Locale.JAPAN).format(new java.util.Date(last)));
@@ -2449,6 +2547,8 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     recWorks.clear(); recWorks.addAll(fin);
                     recAdapter.notifyDataSetChanged();
+                    snapListHeight(recListView, 4);
+            snapListHeight(recListView, 4);
                     saveRecCache();
                     setRecStatus("おすすめ " + fin.size() + "件（" + new java.text.SimpleDateFormat(
                         "M月d日 HH:mm", java.util.Locale.JAPAN).format(new java.util.Date()) + " 更新）");
@@ -2539,6 +2639,21 @@ public class MainActivity extends Activity {
         return m.isEmpty() ? AI_MODELS[aiProvider] : m;
     }
 
+    /** モデル一覧の中から「おすすめ」を1つ選ぶ（軽量・低価格系の最新を優先） */
+    private String recommendModel(List<String> models, int provider) {
+        if (models.contains(AI_MODELS[provider])) return AI_MODELS[provider];
+        String best = null;
+        for (String m : models) {
+            boolean cand = provider == 0 ? m.contains("flash-lite")
+                : provider == 1 ? m.contains("mini") : m.contains("haiku");
+            if (cand && (best == null || m.compareTo(best) > 0)) best = m;
+        }
+        if (best == null && provider == 0)
+            for (String m : models)
+                if (m.contains("flash") && (best == null || m.compareTo(best) > 0)) best = m;
+        return best != null ? best : models.get(0);
+    }
+
     /** GET（モデル一覧の取得用）。エラー時は応答本文も含める */
     private String httpGet(String url, java.util.Map<String, String> headers) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -2610,10 +2725,27 @@ public class MainActivity extends Activity {
                 }
                 if (models.isEmpty()) throw new Exception("使えるモデルが見つかりませんでした");
                 runOnUiThread(() -> {
+                    final String rec = recommendModel(models, provider);
+                    final List<String> ordered = new ArrayList<>();
+                    ordered.add(rec);
+                    for (String m : models) if (!m.equals(rec)) ordered.add(m);
+                    android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(
+                        this, android.R.layout.simple_list_item_1, ordered) {
+                        @Override public View getView(int pos, View cv, android.view.ViewGroup parent) {
+                            TextView tv = (TextView) super.getView(pos, cv, parent);
+                            String item = getItem(pos);
+                            boolean isRec = item.equals(rec);
+                            tv.setText(isRec ? item + "（おすすめ）" : item);
+                            tv.setTypeface(isRec ? android.graphics.Typeface.DEFAULT_BOLD
+                                : android.graphics.Typeface.DEFAULT);
+                            tv.setTextColor(0xFF000000);
+                            return tv;
+                        }
+                    };
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("利用可能なモデル（タップで設定）")
-                        .setItems(models.toArray(new String[0]), (d, which) -> {
-                            String chosen = models.get(which);
+                        .setAdapter(ad, (d, which) -> {
+                            String chosen = ordered.get(which);
                             prefs().edit().putString("aiModel" + provider, chosen).apply();
                             if (aiModelInput != null) aiModelInput.setText(chosen);
                             refreshAiViews();
@@ -2712,8 +2844,15 @@ public class MainActivity extends Activity {
             String resp = httpPost("https://generativelanguage.googleapis.com/v1beta/models/" + aiModel() + ":generateContent?key=" + key,
                 body.toString(), null);
             org.json.JSONObject o = new org.json.JSONObject(resp);
-            return o.getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
+            org.json.JSONArray parts = o.getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts");
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < parts.length(); i++) {
+                org.json.JSONObject p = parts.getJSONObject(i);
+                if (p.optBoolean("thought", false)) continue; // 思考パートは除く
+                sb.append(p.optString("text", ""));
+            }
+            return sb.toString();
         } else if (aiProvider == 1) { // OpenAI
             org.json.JSONObject body = new org.json.JSONObject();
             body.put("model", aiModel());
@@ -2737,7 +2876,13 @@ public class MainActivity extends Activity {
             h.put("anthropic-version", "2023-06-01");
             String resp = httpPost("https://api.anthropic.com/v1/messages", body.toString(), h);
             org.json.JSONObject o = new org.json.JSONObject(resp);
-            return o.getJSONArray("content").getJSONObject(0).getString("text");
+            org.json.JSONArray blocks = o.getJSONArray("content");
+            StringBuilder sb2 = new StringBuilder();
+            for (int i = 0; i < blocks.length(); i++) {
+                org.json.JSONObject bl = blocks.getJSONObject(i);
+                if ("text".equals(bl.optString("type", "text"))) sb2.append(bl.optString("text", ""));
+            }
+            return sb2.toString();
         }
     }
 
@@ -2865,6 +3010,8 @@ public class MainActivity extends Activity {
                 recWorks.sort((a, b) -> Integer.compare(b.aiScore, a.aiScore));
                 runOnUiThread(() -> {
                     recAdapter.notifyDataSetChanged();
+                    snapListHeight(recListView, 4);
+            snapListHeight(recListView, 4);
                     saveRecCache();
                     setRecStatus("AI検索で並べ替えました");
                 });
