@@ -2105,22 +2105,13 @@ public class MainActivity extends Activity {
             findScroll.post(() -> findScroll.scrollTo(0, Math.max(0, downloadPanel.getTop() - dp(8))));
     }
 
-    /** 枠内スクロール: スクロールバーを常時表示し、タッチの優先権をリスト側へ渡す */
+    /** 枠内リスト: スクロールバーは位置表示のみ（常時表示）。
+        スワイプは画面全体のスクロールに任せ、リスト内の移動はページ送りボタンで行う。
+        以前はタッチ優先権をリストへ渡していたが、実機でリストも画面もスクロールできない
+        状態になったため廃止した（v1.64）。 */
     private void framedScroll(android.widget.ListView lv) {
         lv.setVerticalScrollBarEnabled(true);
         lv.setScrollbarFadingEnabled(false);
-        lv.setOnTouchListener((v, ev) -> {
-            int a = ev.getActionMasked();
-            android.view.ViewParent p = v.getParent();
-            while (p != null && !(p instanceof ScrollView)) p = p.getParent();
-            if (p != null) {
-                if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_MOVE)
-                    p.requestDisallowInterceptTouchEvent(true);
-                else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL)
-                    p.requestDisallowInterceptTouchEvent(false);
-            }
-            return false;
-        });
     }
 
     /** 枠内リスト用のページ送りボタン（▲前へ／▼次へ）。電子ペーパー向けに即時ジャンプする */
