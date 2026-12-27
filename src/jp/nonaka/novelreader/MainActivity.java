@@ -75,6 +75,11 @@ public class MainActivity extends Activity {
     private int recStatusIdx = 0;
     private volatile boolean recRunning = false;
     private WorkAdapter recAdapter;
+    private ListView recListView, histListView;
+    private TextView topStats;
+    private Button topLastBtn;
+    private File topLastFile;
+    private android.widget.ProgressBar dlProgress;
     private final List<Work> recWorks = new ArrayList<>();
     private TextView recInfo, recProfileView, aiProfileView, recStatus;
     private LinearLayout tagBox;
@@ -194,6 +199,83 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** 横並びトグルボタン（汎用） */
+    private LinearLayout segmentedToggle(String[] labels, java.util.function.IntConsumer onChange) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final Button[] btns = new Button[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            Button b = new Button(this);
+            b.setText(labels[i]);
+            b.setTextSize(14);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(48));
+            final int idx = i;
+            b.setOnClickListener(v -> {
+                for (int j = 0; j < btns.length; j++) {
+                    boolean sel = j == idx;
+                    btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+                    btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+                }
+                onChange.accept(idx);
+            });
+            btns[i] = b;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) p.leftMargin = dp(4);
+            if (i < labels.length - 1) p.rightMargin = dp(4);
+            row.addView(b, p);
+        }
+        for (int j = 0; j < btns.length; j++) {
+            boolean sel = j == 0;
+            btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+            btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+        }
+        return row;
+    }
+
+    /** ジャンルのチップボタン（2列折り返し） */
+    private LinearLayout genreChips(java.util.function.IntConsumer onChange) {
+        String[] labels = {"指定なし", "ファンタジー", "恋愛", "SF", "文芸・ドラマ", "アクション", "ホラー", "ミステリー"};
+        LinearLayout box2 = new LinearLayout(this);
+        box2.setOrientation(LinearLayout.VERTICAL);
+        final Button[] btns = new Button[labels.length];
+        LinearLayout row = null;
+        for (int i = 0; i < labels.length; i++) {
+            if (i % 2 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setLayoutParams(lp(0, 4));
+                box2.addView(row);
+            }
+            Button b = new Button(this);
+            b.setText(labels[i]);
+            b.setTextSize(14);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(48));
+            final int idx = i;
+            b.setOnClickListener(v -> {
+                for (int j = 0; j < btns.length; j++) {
+                    boolean sel = j == idx;
+                    btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+                    btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+                }
+                onChange.accept(idx);
+            });
+            btns[i] = b;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i % 2 == 0) p.rightMargin = dp(4); else p.leftMargin = dp(4);
+            row.addView(b, p);
+        }
+        for (int j = 0; j < btns.length; j++) {
+            boolean sel = j == 0;
+            btns[j].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+            btns[j].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+        }
+        return box2;
+    }
+
     /** 条件プルダウン */
     private android.widget.Spinner conditionSpinner(String[] labels, java.util.function.IntConsumer onChange) {
         android.widget.Spinner sp = new android.widget.Spinner(this);
@@ -237,6 +319,11 @@ public class MainActivity extends Activity {
     class WorkAdapter extends android.widget.BaseAdapter {
         final List<Work> items; final boolean searchList;
         WorkAdapter(List<Work> items, boolean searchList) { this.items = items; this.searchList = searchList; }
+        @Override public void notifyDataSetChanged() {
+            super.notifyDataSetChanged();
+            android.widget.ListView lv = searchList ? resultView : recListView;
+            if (lv != null && lv.getAdapter() == this) expandList(lv);
+        }
         public int getCount() { return items.size(); }
         public Object getItem(int p) { return items.get(p); }
         public long getItemId(int p) { return p; }
@@ -413,6 +500,7 @@ public class MainActivity extends Activity {
                 bottomBtns[i].setTextColor(sel ? 0xFF000000 : 0xFFFFFFFF);
             }
         }
+        if (v == topScreen) refreshTop();
         if (v == libraryScreen) refreshList();
         if (v == findScreen && findModeRec) onShowRecommend();
         if (v == historyScreen) reloadHistory();
@@ -493,12 +581,37 @@ public class MainActivity extends Activity {
         return btn;
     }
 
+    /** トップ画面の統計と「前回の本」を更新 */
+    private void refreshTop() {
+        if (topStats == null) return;
+        File[] fs = bookDir().listFiles((d, n) -> n.toLowerCase().endsWith(".epub"));
+        int books = fs == null ? 0 : fs.length;
+        int fav = 0;
+        File latest = null;
+        if (fs != null) for (File f : fs) {
+            if ("お気に入り".equals(categoryOf(f))) fav++;
+            if (latest == null || f.lastModified() > latest.lastModified()) latest = f;
+        }
+        int hist = 0;
+        try { hist = loadHistory().length(); } catch (Exception ignored) {}
+        topStats.setText("書庫 " + books + "冊 ・ お気に入り " + fav + "冊 ・ 読書履歴 " + hist + "件");
+        topLastFile = latest;
+        if (topLastBtn != null) {
+            if (latest != null) {
+                topLastBtn.setVisibility(View.VISIBLE);
+                // メニューボタンのサブテキストは作れないのでタイトルに本名を入れる
+                String name = latest.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
+                topLastBtn.setText("前回の本を読む\n" + name);
+            } else topLastBtn.setVisibility(View.GONE);
+        }
+    }
+
     private View buildTopScreen() {
         LinearLayout root = screenRoot();
         android.widget.ImageView icon = new android.widget.ImageView(this);
         int iconId = getResources().getIdentifier("ic_launcher", "mipmap", getPackageName());
         if (iconId != 0) icon.setImageResource(iconId);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(180), dp(180));
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(150), dp(150));
         ip.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         ip.topMargin = dp(24); ip.bottomMargin = dp(8);
         root.addView(icon, ip);
@@ -517,6 +630,18 @@ public class MainActivity extends Activity {
         desc.setLayoutParams(lp(4, 16));
         root.addView(desc);
 
+        topStats = new TextView(this);
+        topStats.setTextSize(15); topStats.setTextColor(0xFF000000);
+        topStats.setGravity(android.view.Gravity.CENTER);
+        topStats.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
+        topStats.setPadding(dp(10), dp(10), dp(10), dp(10));
+        topStats.setLayoutParams(lp(0, 14));
+        root.addView(topStats);
+
+        topLastBtn = menuButton("前回の本を読む", "");
+        topLastBtn.setOnClickListener(v -> { if (topLastFile != null) openBook(topLastFile); });
+        root.addView(topLastBtn);
+
         Button importBtn = menuButton("さがす", "キーワード検索／おすすめ");
         importBtn.setOnClickListener(v -> { setFindMode(false); showScreen(findScreen); });
         root.addView(importBtn);
@@ -528,6 +653,14 @@ public class MainActivity extends Activity {
         Button libraryBtn = menuButton("書庫", "保存済みEPUBを読む");
         libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
         root.addView(libraryBtn);
+
+        Button histBtn = menuButton("読書履歴", "読んだ本・お気に入りの管理");
+        histBtn.setOnClickListener(v -> showScreen(historyScreen));
+        root.addView(histBtn);
+
+        Button setBtn = menuButton("設定", "AI・データ管理");
+        setBtn.setOnClickListener(v -> showScreen(settingsScreen));
+        root.addView(setBtn);
 
         TextView ver = new TextView(this);
         try {
@@ -549,12 +682,10 @@ public class MainActivity extends Activity {
     private View buildLibraryScreen() {
         LinearLayout root = screenRoot();
         root.addView(section("書庫（タップで開く／長押しでカテゴリ移動）"));
-        android.widget.HorizontalScrollView catScroll = new android.widget.HorizontalScrollView(this);
         categoryBar = new LinearLayout(this);
-        categoryBar.setOrientation(LinearLayout.HORIZONTAL);
-        catScroll.addView(categoryBar);
-        catScroll.setLayoutParams(lp(0, 8));
-        root.addView(catScroll);
+        categoryBar.setOrientation(LinearLayout.VERTICAL);
+        categoryBar.setLayoutParams(lp(0, 8));
+        root.addView(categoryBar);
         listView = new ListView(this);
         libraryAdapter = new android.widget.BaseAdapter() {
             public int getCount() { return bookLabels.size(); }
@@ -645,32 +776,26 @@ public class MainActivity extends Activity {
         searchRow.addView(kakuBtn, kp);
         root.addView(searchRow);
 
-        root.addView(label("検索条件"));
-        LinearLayout condRow = new LinearLayout(this);
-        condRow.setOrientation(LinearLayout.HORIZONTAL);
-        condRow.setLayoutParams(lp(0, 4));
-        android.widget.Spinner orderSp = conditionSpinner(ORDER_LABELS, i -> orderIdx = i);
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, -2, 1);
-        condRow.addView(orderSp, op);
-        root.addView(condRow);
+        root.addView(label("並び順"));
+        LinearLayout orderTgl = segmentedToggle(new String[]{"人気・評価順", "新着・更新順", "関連順"}, i -> orderIdx = i);
+        orderTgl.setLayoutParams(lp(0, 4));
+        root.addView(orderTgl);
         root.addView(label("状態"));
         LinearLayout statusTgl = statusToggle(i -> statusIdx = i);
         statusTgl.setLayoutParams(lp(0, 4));
         root.addView(statusTgl);
-        android.widget.Spinner genreSp = conditionSpinner(GENRE_LABELS, i -> genreIdx = i);
-        genreSp.setLayoutParams(lp(0, 4));
-        root.addView(genreSp);
+        root.addView(label("ジャンル"));
+        LinearLayout genreBox = genreChips(i -> genreIdx = i);
+        genreBox.setLayoutParams(lp(0, 4));
+        root.addView(genreBox);
 
         root.addView(label("検索結果（タップで選択／★＝お気に入り登録／既読＝読んだ）"));
         resultView = new ListView(this);
         resultAdapter = new WorkAdapter(resultWorks, true);
         resultView.setAdapter(resultAdapter);
         styleList(resultView);
-        resultView.setOnTouchListener((v, ev) -> {
-            v.getParent().requestDisallowInterceptTouchEvent(true);
-            return false;
-        });
-        root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(360)));
+        root.addView(resultView, new LinearLayout.LayoutParams(-1, -2));
+        expandList(resultView);
 
         root.addView(section("② ダウンロード"));
         targetInfo = new TextView(this);
@@ -712,6 +837,14 @@ public class MainActivity extends Activity {
         status.setPadding(dp(10), dp(8), dp(10), dp(8));
         status.setLayoutParams(lp(6, 4));
         root.addView(status);
+        dlProgress = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlProgress.setMax(100);
+        dlProgress.setProgress(0);
+        dlProgress.setVisibility(View.GONE);
+        android.widget.LinearLayout.LayoutParams pp = new android.widget.LinearLayout.LayoutParams(-1, dp(22));
+        pp.topMargin = dp(6);
+        dlProgress.setLayoutParams(pp);
+        root.addView(dlProgress);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFFFFFFFF);
@@ -774,7 +907,16 @@ public class MainActivity extends Activity {
     private void rebuildCategoryBar(java.util.Map<String, Integer> counts) {
         if (categoryBar == null) return;
         categoryBar.removeAllViews();
+        LinearLayout chipRow = null;
+        int col = 0;
         for (String cat : categories) {
+            if (col % 2 == 0) {
+                chipRow = new LinearLayout(this);
+                chipRow.setOrientation(LinearLayout.HORIZONTAL);
+                chipRow.setLayoutParams(lp(0, 4));
+                categoryBar.addView(chipRow);
+            }
+            col++;
             Button chip = new Button(this);
             int n = counts == null ? 0 : counts.getOrDefault(cat, 0);
             chip.setText(cat + "（" + n + "）");
@@ -791,7 +933,16 @@ public class MainActivity extends Activity {
             chip.setLayoutParams(cp);
             chip.setOnClickListener(v -> { selectedCategory = cat; refreshList(); });
             chip.setOnLongClickListener(v -> { showCategoryMenu(cat); return true; });
-            categoryBar.addView(chip);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, -2, 1);
+            wp.rightMargin = dp(6);
+            chip.setLayoutParams(wp);
+            chipRow.addView(chip);
+        }
+        if (chipRow != null && categories.size() % 2 == 1) {
+            View spacer = new View(this);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, 1, 1);
+            wp.rightMargin = dp(6);
+            chipRow.addView(spacer, wp);
         }
         Button add = new Button(this);
         add.setText("＋ カテゴリ追加");
@@ -803,6 +954,9 @@ public class MainActivity extends Activity {
         add.setMinHeight(dp(52));
         add.setPadding(dp(16), dp(8), dp(16), dp(8));
         add.setOnClickListener(v -> showCategoryEditDialog(null));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2);
+        ap.topMargin = dp(6);
+        add.setLayoutParams(ap);
         categoryBar.addView(add);
     }
 
@@ -906,6 +1060,7 @@ public class MainActivity extends Activity {
                 bookLabels.clear(); bookLabels.addAll(labels);
                 if (labels.isEmpty()) bookLabels.add("このカテゴリにはまだ小説がありません");
                 if (libraryAdapter != null) libraryAdapter.notifyDataSetChanged();
+                if (listView != null) expandList(listView);
                 rebuildCategoryBar(counts);
             });
         }).start();
@@ -1051,6 +1206,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void setProgress(int cur, int total) {
+        runOnUiThread(() -> {
+            if (dlProgress == null) return;
+            dlProgress.setVisibility(View.VISIBLE);
+            dlProgress.setMax(Math.max(total, 1));
+            dlProgress.setProgress(cur);
+        });
+    }
+
+    private void hideProgress() {
+        runOnUiThread(() -> { if (dlProgress != null) dlProgress.setVisibility(View.GONE); });
+    }
+
     private void setStatus(String s) { runOnUiThread(() -> status.setText(s)); }
 
     private void startDownload() {
@@ -1119,6 +1287,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 setStatus("失敗: " + e.getMessage());
             } finally {
+                hideProgress();
                 running = false;
                 runOnUiThread(() -> getWindow().clearFlags(
                     android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
@@ -1390,6 +1559,7 @@ public class MainActivity extends Activity {
         for (String num : nums) {
             i++;
             setStatus("取得中 " + i + " / " + nums.size() + " 話");
+            setProgress(i, nums.size());
             String page = fetch(host + "/" + ncode + "/" + num + "/");
             Episode ep = new Episode();
             ep.title = stripTags(firstGroup(page, "p-novel__title[^>]*>(.*?)</", "第" + num + "話")).trim();
@@ -1442,6 +1612,7 @@ public class MainActivity extends Activity {
         for (String id : ids) {
             i++;
             setStatus("取得中 " + i + " / " + ids.size() + " 話");
+            setProgress(i, ids.size());
             String page = fetch("https://kakuyomu.jp/works/" + workId + "/episodes/" + id);
             Episode ep = new Episode();
             ep.title = stripTags(firstGroup(page, "widget-episodeTitle[^>]*>(.*?)</", "第" + i + "話")).trim();
@@ -1845,6 +2016,24 @@ public class MainActivity extends Activity {
             findScroll.post(() -> findScroll.scrollTo(0, Math.max(0, downloadPanel.getTop() - dp(8))));
     }
 
+    /** ListViewを全行分の高さに広げる（外側のScrollViewと競合させない） */
+    private void expandList(android.widget.ListView lv) {
+        android.widget.ListAdapter a = lv.getAdapter();
+        if (a == null) return;
+        int total = 0;
+        int widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+            Math.max(lv.getWidth(), dp(320)), android.view.View.MeasureSpec.AT_MOST);
+        int heightSpec = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED);
+        for (int i = 0; i < a.getCount(); i++) {
+            View item = a.getView(i, null, lv);
+            item.measure(widthSpec, heightSpec);
+            total += item.getMeasuredHeight();
+        }
+        if (a.getCount() > 1) total += lv.getDividerHeight() * (a.getCount() - 1);
+        android.view.ViewGroup.LayoutParams lp2 = lv.getLayoutParams();
+        if (lp2 != null) { lp2.height = Math.max(total, dp(60)); lv.setLayoutParams(lp2); }
+    }
+
     private void setFindMode(boolean rec) {
         findModeRec = rec;
         if (searchPanel != null) searchPanel.setVisibility(rec ? View.GONE : View.VISIBLE);
@@ -1891,14 +2080,12 @@ public class MainActivity extends Activity {
         root.addView(recStatus);
 
         ListView lv = new ListView(this);
+        recListView = lv;
         recAdapter = new WorkAdapter(recWorks, false);
         lv.setAdapter(recAdapter);
         styleList(lv);
-        lv.setOnTouchListener((v, ev) -> {
-            v.getParent().requestDisallowInterceptTouchEvent(true);
-            return false;
-        });
-        root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
+        root.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+        expandList(lv);
 
         TextView aiNote = new TextView(this);
         aiNote.setText("AIの種類とAPIキーは「設定」タブで変更できます");
@@ -2220,6 +2407,49 @@ public class MainActivity extends Activity {
         return resp;
     }
 
+    private Button[] providerBtns;
+    /** AI種別のトグルボタン（他の画面のトグルと同じ形式） */
+    private View providerToggle() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(lp(0, 6));
+        providerBtns = new Button[3];
+        for (int i = 0; i < 3; i++) {
+            Button b = new Button(this);
+            b.setText(AI_PROVIDERS[i]);
+            b.setTextSize(15);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(52));
+            final int idx = i;
+            b.setOnClickListener(v -> {
+                aiProvider = idx;
+                prefs().edit().putInt("aiProvider", aiProvider).apply();
+                if (aiKeyInput != null) {
+                    aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
+                    aiKeyInput.setHint(AI_PROVIDERS[aiProvider] + " のAPIキー");
+                }
+                refreshProviderToggle();
+            });
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) bp.leftMargin = dp(4);
+            if (i < 2) bp.rightMargin = dp(4);
+            row.addView(b, bp);
+            providerBtns[i] = b;
+        }
+        refreshProviderToggle();
+        return row;
+    }
+
+    private void refreshProviderToggle() {
+        if (providerBtns == null) return;
+        for (int i = 0; i < 3; i++) {
+            boolean sel = i == aiProvider;
+            providerBtns[i].setBackground(box(sel ? 0xFF000000 : 0xFFFFFFFF, 0xFF000000, 2));
+            providerBtns[i].setTextColor(sel ? 0xFFFFFFFF : 0xFF000000);
+        }
+    }
+
     /** プロバイダに応じたAI呼び出し。応答テキストを返す */
     private String aiChat(String prompt) throws Exception {
         String key = aiKey();
@@ -2420,6 +2650,7 @@ public class MainActivity extends Activity {
         gScroll.setLayoutParams(lp(0, 6));
         root.addView(gScroll);
         ListView lv = new ListView(this);
+        histListView = lv;
         historyAdapter = new android.widget.BaseAdapter() {
             public int getCount() { return historyWorks.size(); }
             public Object getItem(int p) { return historyWorks.get(p); }
@@ -2594,6 +2825,7 @@ public class MainActivity extends Activity {
             historyWorks.add(w); historyFavs.add(fav);
         }
         historyAdapter.notifyDataSetChanged();
+        if (histListView != null) expandList(histListView);
         int fav = 0; for (Boolean b : histAllFavs) if (b) fav++;
         historyInfo.setText("履歴 " + histAllWorks.size() + "件（★お気に入り " + fav + "件）／表示 " + historyWorks.size()
             + "件\n📖=書庫にあり読める ／ ⬇=さがす画面でダウンロード");
@@ -2660,6 +2892,7 @@ public class MainActivity extends Activity {
 
         root.addView(label("AIの種類（タップで切替）"));
         aiProviderBtn = new Button(this);
+        aiProviderBtn.setVisibility(View.GONE); // v4.5: トグルボタンに置き換え
         aiProviderBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
         aiProviderBtn.setTextColor(0xFF000000);
         aiProviderBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -2674,6 +2907,7 @@ public class MainActivity extends Activity {
             aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
         });
         root.addView(aiProviderBtn);
+        root.addView(providerToggle());
         root.addView(label("APIキー（この端末の中だけに保存されます）"));
         aiKeyInput = new EditText(this);
         aiKeyInput.setHint("APIキーを入力");
