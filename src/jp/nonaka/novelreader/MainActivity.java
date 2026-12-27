@@ -135,7 +135,7 @@ public class MainActivity extends Activity {
         b.setTextColor(0xFF000000);
         b.setBackgroundColor(0x00000000);
         b.setAllCaps(false);
-        b.setMinWidth(dp(56)); b.setMinHeight(dp(56));
+        b.setMinWidth(dp(50)); b.setMinHeight(dp(52));
         b.setPadding(0, 0, 0, 0);
         b.setOnClickListener(v -> onStarToggle(w, ad));
         return b;
@@ -319,11 +319,6 @@ public class MainActivity extends Activity {
     class WorkAdapter extends android.widget.BaseAdapter {
         final List<Work> items; final boolean searchList;
         WorkAdapter(List<Work> items, boolean searchList) { this.items = items; this.searchList = searchList; }
-        @Override public void notifyDataSetChanged() {
-            super.notifyDataSetChanged();
-            android.widget.ListView lv = searchList ? resultView : recListView;
-            if (lv != null && lv.getAdapter() == this) expandList(lv);
-        }
         public int getCount() { return items.size(); }
         public Object getItem(int p) { return items.get(p); }
         public long getItemId(int p) { return p; }
@@ -363,14 +358,15 @@ public class MainActivity extends Activity {
     private Button smallRowButton(String text) {
         Button b = new Button(this);
         b.setText(text);
-        b.setTextSize(14);
+        b.setTextSize(13);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
         b.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
         b.setTextColor(0xFF000000);
-        b.setMinWidth(dp(52)); b.setMinHeight(dp(52));
+        b.setMinWidth(dp(44)); b.setMinHeight(dp(46));
+        b.setPadding(dp(8), dp(4), dp(8), dp(4));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-        p.leftMargin = dp(4);
+        p.leftMargin = dp(2);
         b.setLayoutParams(p);
         return b;
     }
@@ -551,6 +547,29 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    private LinearLayout gridRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(lp(0, 5));
+        return row;
+    }
+
+    private Button gridButton(String text, String sub) {
+        Button btn = new Button(this);
+        btn.setText(text + "\n" + sub);
+        btn.setBackground(box(0xFF000000, 0xFF000000, 2));
+        btn.setTextColor(0xFFFFFFFF);
+        btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        btn.setTextSize(18);
+        btn.setAllCaps(false);
+        btn.setMinHeight(dp(84));
+        btn.setPadding(dp(8), dp(10), dp(8), dp(10));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -2, 1);
+        mp.leftMargin = dp(5); mp.rightMargin = dp(5);
+        btn.setLayoutParams(mp);
+        return btn;
+    }
+
     private Button menuButton(String text, String sub) {
         Button btn = new Button(this);
         btn.setText(text + "\n" + sub);
@@ -598,11 +617,14 @@ public class MainActivity extends Activity {
         topLastFile = latest;
         if (topLastBtn != null) {
             if (latest != null) {
-                topLastBtn.setVisibility(View.VISIBLE);
-                // メニューボタンのサブテキストは作れないのでタイトルに本名を入れる
+                topLastBtn.setEnabled(true); topLastBtn.setAlpha(1f);
                 String name = latest.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
-                topLastBtn.setText("前回の本を読む\n" + name);
-            } else topLastBtn.setVisibility(View.GONE);
+                if (name.length() > 11) name = name.substring(0, 11) + "…";
+                topLastBtn.setText("前回の本\n" + name);
+            } else {
+                topLastBtn.setText("前回の本\nまだありません");
+                topLastBtn.setEnabled(false); topLastBtn.setAlpha(0.5f);
+            }
         }
     }
 
@@ -611,14 +633,14 @@ public class MainActivity extends Activity {
         android.widget.ImageView icon = new android.widget.ImageView(this);
         int iconId = getResources().getIdentifier("ic_launcher", "mipmap", getPackageName());
         if (iconId != 0) icon.setImageResource(iconId);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(150), dp(150));
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(110), dp(110));
         ip.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        ip.topMargin = dp(24); ip.bottomMargin = dp(8);
+        ip.topMargin = dp(12); ip.bottomMargin = dp(4);
         root.addView(icon, ip);
 
         TextView title = new TextView(this);
         title.setText("黒猫小説リーダー");
-        title.setTextSize(30); title.setTextColor(0xFF000000);
+        title.setTextSize(26); title.setTextColor(0xFF000000);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setGravity(android.view.Gravity.CENTER);
         root.addView(title);
@@ -627,7 +649,7 @@ public class MainActivity extends Activity {
         desc.setText("なろう／カクヨムの小説を、縦書きEPUBで読もう");
         desc.setTextSize(15); desc.setTextColor(0xFF222222);
         desc.setGravity(android.view.Gravity.CENTER);
-        desc.setLayoutParams(lp(4, 16));
+        desc.setLayoutParams(lp(2, 8));
         root.addView(desc);
 
         topStats = new TextView(this);
@@ -635,32 +657,36 @@ public class MainActivity extends Activity {
         topStats.setGravity(android.view.Gravity.CENTER);
         topStats.setBackground(box(0xFFEEEEEE, 0xFF000000, 1));
         topStats.setPadding(dp(10), dp(10), dp(10), dp(10));
-        topStats.setLayoutParams(lp(0, 14));
+        topStats.setLayoutParams(lp(0, 8));
         root.addView(topStats);
 
-        topLastBtn = menuButton("前回の本を読む", "");
-        topLastBtn.setOnClickListener(v -> { if (topLastFile != null) openBook(topLastFile); });
-        root.addView(topLastBtn);
-
-        Button importBtn = menuButton("さがす", "キーワード検索／おすすめ");
+        // 2列グリッド（スクロールなしで使える配置）
+        LinearLayout grow1 = gridRow();
+        Button importBtn = gridButton("さがす", "検索／おすすめ");
         importBtn.setOnClickListener(v -> { setFindMode(false); showScreen(findScreen); });
-        root.addView(importBtn);
-
-        Button recBtn = menuButton("おすすめ", "好みを学習して探す");
+        grow1.addView(importBtn);
+        Button recBtn = gridButton("おすすめ", "好みを学習");
         recBtn.setOnClickListener(v -> { setFindMode(true); showScreen(findScreen); });
-        root.addView(recBtn);
+        grow1.addView(recBtn);
+        root.addView(grow1);
 
-        Button libraryBtn = menuButton("書庫", "保存済みEPUBを読む");
+        LinearLayout grow2 = gridRow();
+        Button libraryBtn = gridButton("書庫", "保存済みEPUB");
         libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
-        root.addView(libraryBtn);
-
-        Button histBtn = menuButton("読書履歴", "読んだ本・お気に入りの管理");
+        grow2.addView(libraryBtn);
+        Button histBtn = gridButton("読書履歴", "読んだ本の管理");
         histBtn.setOnClickListener(v -> showScreen(historyScreen));
-        root.addView(histBtn);
+        grow2.addView(histBtn);
+        root.addView(grow2);
 
-        Button setBtn = menuButton("設定", "AI・データ管理");
+        LinearLayout grow3 = gridRow();
+        topLastBtn = gridButton("前回の本", "まだありません");
+        topLastBtn.setOnClickListener(v -> { if (topLastFile != null) openBook(topLastFile); });
+        grow3.addView(topLastBtn);
+        Button setBtn = gridButton("設定", "AI・データ管理");
         setBtn.setOnClickListener(v -> showScreen(settingsScreen));
-        root.addView(setBtn);
+        grow3.addView(setBtn);
+        root.addView(grow3);
 
         TextView ver = new TextView(this);
         try {
@@ -753,6 +779,9 @@ public class MainActivity extends Activity {
         root.addView(section("① 作品をさがす"));
         root.addView(label("検索キーワード"));
         searchInput = new EditText(this);
+        searchInput.setSingleLine(true);
+        searchInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchInput.setHint("例：無能探索者");
         styleInput(searchInput);
         root.addView(searchInput);
@@ -774,8 +803,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(0, -2, 1);
         kp.leftMargin = dp(6);
         searchRow.addView(kakuBtn, kp);
-        root.addView(searchRow);
-
         root.addView(label("並び順"));
         LinearLayout orderTgl = segmentedToggle(new String[]{"人気・評価順", "新着・更新順", "関連順"}, i -> orderIdx = i);
         orderTgl.setLayoutParams(lp(0, 4));
@@ -788,14 +815,16 @@ public class MainActivity extends Activity {
         LinearLayout genreBox = genreChips(i -> genreIdx = i);
         genreBox.setLayoutParams(lp(0, 4));
         root.addView(genreBox);
+        searchRow.setLayoutParams(lp(2, 8));
+        root.addView(searchRow);
 
         root.addView(label("検索結果（タップで選択／★＝お気に入り登録／既読＝読んだ）"));
         resultView = new ListView(this);
         resultAdapter = new WorkAdapter(resultWorks, true);
         resultView.setAdapter(resultAdapter);
         styleList(resultView);
-        root.addView(resultView, new LinearLayout.LayoutParams(-1, -2));
-        expandList(resultView);
+        framedScroll(resultView);
+        root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(360)));
 
         root.addView(section("② ダウンロード"));
         targetInfo = new TextView(this);
@@ -808,6 +837,9 @@ public class MainActivity extends Activity {
         root.addView(targetInfo);
         root.addView(label("作品URL"));
         urlInput = new EditText(this);
+        urlInput.setSingleLine(true);
+        urlInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        urlInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
         urlInput.setHint("https://ncode.syosetu.com/…");
         styleInput(urlInput);
         root.addView(urlInput);
@@ -2016,6 +2048,24 @@ public class MainActivity extends Activity {
             findScroll.post(() -> findScroll.scrollTo(0, Math.max(0, downloadPanel.getTop() - dp(8))));
     }
 
+    /** 枠内スクロール: スクロールバーを常時表示し、タッチの優先権をリスト側へ渡す */
+    private void framedScroll(android.widget.ListView lv) {
+        lv.setVerticalScrollBarEnabled(true);
+        lv.setScrollbarFadingEnabled(false);
+        lv.setOnTouchListener((v, ev) -> {
+            int a = ev.getActionMasked();
+            android.view.ViewParent p = v.getParent();
+            while (p != null && !(p instanceof ScrollView)) p = p.getParent();
+            if (p != null) {
+                if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_MOVE)
+                    p.requestDisallowInterceptTouchEvent(true);
+                else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL)
+                    p.requestDisallowInterceptTouchEvent(false);
+            }
+            return false;
+        });
+    }
+
     /** ListViewを全行分の高さに広げる（外側のScrollViewと競合させない） */
     private void expandList(android.widget.ListView lv) {
         android.widget.ListAdapter a = lv.getAdapter();
@@ -2084,8 +2134,8 @@ public class MainActivity extends Activity {
         recAdapter = new WorkAdapter(recWorks, false);
         lv.setAdapter(recAdapter);
         styleList(lv);
-        root.addView(lv, new LinearLayout.LayoutParams(-1, -2));
-        expandList(lv);
+        framedScroll(lv);
+        root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
 
         TextView aiNote = new TextView(this);
         aiNote.setText("AIの種類とAPIキーは「設定」タブで変更できます");
@@ -2910,6 +2960,8 @@ public class MainActivity extends Activity {
         root.addView(providerToggle());
         root.addView(label("APIキー（この端末の中だけに保存されます）"));
         aiKeyInput = new EditText(this);
+        aiKeyInput.setSingleLine(true);
+        aiKeyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         aiKeyInput.setHint("APIキーを入力");
         styleInput(aiKeyInput);
         aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
