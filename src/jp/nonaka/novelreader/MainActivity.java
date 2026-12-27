@@ -575,7 +575,7 @@ public class MainActivity extends Activity {
                 } else {
                     bottomBtns[i].setBackgroundColor(0x00000000);
                     bottomBtns[i].setTextColor(cSub());
-                    bottomBtns[i].setTypeface(android.graphics.Typeface.DEFAULT);
+                    bottomBtns[i].setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 }
             }
         }
