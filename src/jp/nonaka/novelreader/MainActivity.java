@@ -331,37 +331,46 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setBackgroundColor(searchList && pos == selectedResult ? 0xFFBBBBBB : 0xFFFFFFFF);
             row.setPadding(dp(10), dp(8), dp(12), dp(8));
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            // 行の高さは必ず4行分にそろえる（タイトル最大2行＋作者1行＋理由1行）
             TextView tv = new TextView(MainActivity.this);
-            StringBuilder t = new StringBuilder(w.title);
+            tv.setText(w.title);
+            tv.setTextColor(0xFF000000); tv.setTextSize(15);
+            tv.setMinLines(2); tv.setMaxLines(2);
+            tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            TextView av = new TextView(MainActivity.this);
             StringBuilder a = new StringBuilder();
             if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
             if (!w.site.isEmpty()) a.append(w.site).append(" ・ ");
             if (w.episodes > 0) a.append("全").append(w.episodes).append("話");
-            if (a.length() > 0) t.append("\n").append(a);
-
-            tv.setText(t.toString());
-            tv.setTextColor(0xFF000000); tv.setTextSize(15);
-            if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            av.setText(a.toString());
+            av.setTextColor(0xFF000000); av.setTextSize(15);
+            av.setSingleLine(true);
+            av.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            if (searchList && pos == selectedResult) av.setTypeface(null, android.graphics.Typeface.BOLD);
+            TextView rv = new TextView(MainActivity.this);
+            rv.setText(w.reason.isEmpty() ? "" : "おすすめ理由: " + w.reason);
+            rv.setTextSize(13); rv.setTextColor(0xFF444444);
+            rv.setMinLines(1); rv.setMaxLines(1);
+            rv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             View.OnClickListener rowClick = v -> {
                 if (searchList) selectSearchResult(items.indexOf(w));
                 else selectRecResult(w);
             };
+            View.OnLongClickListener rowLong = v -> { showWorkInfo(w); return true; };
             tv.setOnClickListener(rowClick);
+            av.setOnClickListener(rowClick);
+            rv.setOnClickListener(rowClick);
             row.setOnClickListener(rowClick);
-            tv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
+            tv.setOnLongClickListener(rowLong);
+            av.setOnLongClickListener(rowLong);
+            rv.setOnLongClickListener(rowLong);
             LinearLayout col = new LinearLayout(MainActivity.this);
             col.setOrientation(LinearLayout.VERTICAL);
             col.addView(tv, new LinearLayout.LayoutParams(-1, -2));
-            if (!w.reason.isEmpty()) {
-                TextView rv = new TextView(MainActivity.this);
-                rv.setText("おすすめ理由: " + w.reason);
-                rv.setTextSize(13); rv.setTextColor(0xFF444444);
-                rv.setMaxLines(2);
-                rv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                rv.setOnClickListener(rowClick);
-                rv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
-                col.addView(rv, new LinearLayout.LayoutParams(-1, -2));
-            }
+            col.addView(av, new LinearLayout.LayoutParams(-1, -2));
+            col.addView(rv, new LinearLayout.LayoutParams(-1, -2));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(starButton(w, this));
             Button read = smallRowButton("既読");
@@ -1552,7 +1561,6 @@ public class MainActivity extends Activity {
                     selectedResult = -1;
                     resultAdapter.notifyDataSetChanged();
                     snapListHeight(resultView, 4);
-        snapListHeight(resultView, 4);
                     setStatus(filtered.isEmpty() ? "見つかりませんでした（履歴にある作品は除いています）" :
                         filtered.size() + "件見つかりました" + (sk > 0 ? "（履歴にある" + sk + "件を除きました）" : "")
                         + "。作品をタップしてください");
@@ -2247,7 +2255,7 @@ public class MainActivity extends Activity {
         if (lp2 != null) { lp2.height = Math.max(total, dp(60)); lv.setLayoutParams(lp2); }
     }
 
-    /** 枠つきリストの高さを行の区切りに合わせる（行の途中で切れないように） */
+    /** 枠つきリストの高さを「1行の高さ×表示行数」に合わせる（全行同高が前提。行の途中で切れないように） */
     private void snapListHeight(ListView lv, int maxRows) {
         android.widget.ListAdapter a = lv.getAdapter();
         if (a == null || a.getCount() == 0) return;
@@ -2258,13 +2266,11 @@ public class MainActivity extends Activity {
                 w, android.view.View.MeasureSpec.EXACTLY);
             int heightSpec = android.view.View.MeasureSpec.makeMeasureSpec(
                 0, android.view.View.MeasureSpec.UNSPECIFIED);
-            int total = lv.getPaddingTop() + lv.getPaddingBottom();
             int n = Math.min(maxRows, a.getCount());
-            for (int i = 0; i < n; i++) {
-                View item = a.getView(i, null, lv);
-                item.measure(widthSpec, heightSpec);
-                total += item.getMeasuredHeight();
-            }
+            View item = a.getView(0, null, lv);
+            item.measure(widthSpec, heightSpec);
+            int total = lv.getPaddingTop() + lv.getPaddingBottom()
+                + item.getMeasuredHeight() * n;
             if (n > 1) total += lv.getDividerHeight() * (n - 1);
             android.view.ViewGroup.LayoutParams lp2 = lv.getLayoutParams();
             if (lp2 != null && total > 0) { lp2.height = total; lv.setLayoutParams(lp2); }
@@ -2548,7 +2554,6 @@ public class MainActivity extends Activity {
                     recWorks.clear(); recWorks.addAll(fin);
                     recAdapter.notifyDataSetChanged();
                     snapListHeight(recListView, 4);
-            snapListHeight(recListView, 4);
                     saveRecCache();
                     setRecStatus("おすすめ " + fin.size() + "件（" + new java.text.SimpleDateFormat(
                         "M月d日 HH:mm", java.util.Locale.JAPAN).format(new java.util.Date()) + " 更新）");
@@ -3011,7 +3016,6 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     recAdapter.notifyDataSetChanged();
                     snapListHeight(recListView, 4);
-            snapListHeight(recListView, 4);
                     saveRecCache();
                     setRecStatus("AI検索で並べ替えました");
                 });
