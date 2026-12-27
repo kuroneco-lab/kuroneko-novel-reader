@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private TextView recInfo, recProfileView, aiProfileView, recStatus;
     private LinearLayout tagBox;
     private EditText aiKeyInput;
+    private EditText aiModelInput;
     private Button aiProviderBtn;
     private int aiProvider = 0;
     private static final String[] AI_PROVIDERS = {"Gemini", "OpenAI", "Claude"};
@@ -2324,6 +2325,7 @@ public class MainActivity extends Activity {
         String key = prefs().getString("aiKey" + aiProvider, "");
         StringBuilder sb = new StringBuilder();
         sb.append("AIキー: ").append(key.isEmpty() ? "未設定（AIなしでも使えます）" : "設定済み（" + AI_PROVIDERS[aiProvider] + "）");
+        sb.append("\n使用モデル: ").append(aiModel());
         if (!prof.isEmpty()) sb.append("\nAIが抽出した好み: ").append(prof);
         List<String> kw = aiKeywords();
         if (!kw.isEmpty()) sb.append("\nAIキーワード: ").append(String.join("、", kw));
@@ -2530,6 +2532,103 @@ public class MainActivity extends Activity {
     // ---- AI連携 ----
     private String aiKey() { return prefs().getString("aiKey" + aiProvider, ""); }
 
+    private static final String[] AI_MODELS = {"gemini-3.5-flash-lite", "gpt-4o-mini", "claude-3-5-haiku-latest"};
+    /** 使用するモデル名（設定で変更可。未設定なら標準モデル） */
+    private String aiModel() {
+        String m = prefs().getString("aiModel" + aiProvider, "").trim();
+        return m.isEmpty() ? AI_MODELS[aiProvider] : m;
+    }
+
+    /** GET（モデル一覧の取得用）。エラー時は応答本文も含める */
+    private String httpGet(String url, java.util.Map<String, String> headers) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod("GET");
+        c.setConnectTimeout(20000); c.setReadTimeout(60000);
+        if (headers != null) for (java.util.Map.Entry<String, String> e : headers.entrySet())
+            c.setRequestProperty(e.getKey(), e.getValue());
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        String resp = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
+        if (code >= 400) {
+            String detail = resp.trim();
+            if (detail.length() > 200) detail = detail.substring(0, 200);
+            throw new Exception("AIの呼び出しに失敗（HTTP " + code + "）" + (detail.isEmpty() ? "" : ": " + detail));
+        }
+        return resp;
+    }
+
+    /** 接続先のAIに「今使えるモデル一覧」を聞いて、タップで設定できるようにする */
+    private void fetchModelList() {
+        final String key = (aiKeyInput != null && !aiKeyInput.getText().toString().trim().isEmpty())
+            ? aiKeyInput.getText().toString().trim() : aiKey();
+        if (key.isEmpty()) {
+            Toast.makeText(this, "先にAPIキーを入力してください", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int provider = aiProvider;
+        Toast.makeText(this, "モデル一覧を取得しています…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                final List<String> models = new ArrayList<>();
+                if (provider == 0) { // Gemini: generateContent対応のものだけ
+                    String resp = httpGet("https://generativelanguage.googleapis.com/v1beta/models?key=" + key, null);
+                    org.json.JSONArray arr = new org.json.JSONObject(resp).optJSONArray("models");
+                    if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject o = arr.getJSONObject(i);
+                        org.json.JSONArray methods = o.optJSONArray("supportedGenerationMethods");
+                        boolean gen = false;
+                        if (methods != null) for (int j = 0; j < methods.length(); j++)
+                            if ("generateContent".equals(methods.optString(j))) gen = true;
+                        if (!gen) continue;
+                        String name = o.optString("name", "").replace("models/", "");
+                        if (!name.isEmpty()) models.add(name);
+                    }
+                } else if (provider == 1) { // OpenAI: チャット系だけに絞る
+                    java.util.Map<String, String> h = new java.util.HashMap<>();
+                    h.put("Authorization", "Bearer " + key);
+                    String resp = httpGet("https://api.openai.com/v1/models", h);
+                    org.json.JSONArray arr = new org.json.JSONObject(resp).optJSONArray("data");
+                    if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                        String id = arr.getJSONObject(i).optString("id", "");
+                        if (!(id.startsWith("gpt-") || id.startsWith("chatgpt-") || id.matches("^o[0-9].*"))) continue;
+                        if (id.contains("embedding") || id.contains("tts") || id.contains("whisper")
+                            || id.contains("image") || id.contains("audio") || id.contains("realtime")
+                            || id.contains("transcribe") || id.contains("moderation")) continue;
+                        models.add(id);
+                    }
+                    java.util.Collections.sort(models);
+                } else { // Claude
+                    java.util.Map<String, String> h = new java.util.HashMap<>();
+                    h.put("x-api-key", key);
+                    h.put("anthropic-version", "2023-06-01");
+                    String resp = httpGet("https://api.anthropic.com/v1/models", h);
+                    org.json.JSONArray arr = new org.json.JSONObject(resp).optJSONArray("data");
+                    if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                        String id = arr.getJSONObject(i).optString("id", "");
+                        if (!id.isEmpty()) models.add(id);
+                    }
+                }
+                if (models.isEmpty()) throw new Exception("使えるモデルが見つかりませんでした");
+                runOnUiThread(() -> {
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("利用可能なモデル（タップで設定）")
+                        .setItems(models.toArray(new String[0]), (d, which) -> {
+                            String chosen = models.get(which);
+                            prefs().edit().putString("aiModel" + provider, chosen).apply();
+                            if (aiModelInput != null) aiModelInput.setText(chosen);
+                            refreshAiViews();
+                            Toast.makeText(this, "モデルを「" + chosen + "」に設定しました", Toast.LENGTH_LONG).show();
+                        })
+                        .setNegativeButton("キャンセル", null)
+                        .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                    "モデル一覧の取得に失敗: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
     private String httpPost(String url, String jsonBody, java.util.Map<String, String> headers) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod("POST");
@@ -2574,6 +2673,8 @@ public class MainActivity extends Activity {
                     aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
                     aiKeyInput.setHint(AI_PROVIDERS[aiProvider] + " のAPIキー");
                 }
+                if (aiModelInput != null)
+                    aiModelInput.setText(prefs().getString("aiModel" + aiProvider, AI_MODELS[aiProvider]));
                 refreshProviderToggle();
             });
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -2608,14 +2709,14 @@ public class MainActivity extends Activity {
             content.put("parts", new org.json.JSONArray().put(part));
             contents.put(content);
             body.put("contents", contents);
-            String resp = httpPost("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + key,
+            String resp = httpPost("https://generativelanguage.googleapis.com/v1beta/models/" + aiModel() + ":generateContent?key=" + key,
                 body.toString(), null);
             org.json.JSONObject o = new org.json.JSONObject(resp);
             return o.getJSONArray("candidates").getJSONObject(0)
                 .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
         } else if (aiProvider == 1) { // OpenAI
             org.json.JSONObject body = new org.json.JSONObject();
-            body.put("model", "gpt-4o-mini");
+            body.put("model", aiModel());
             org.json.JSONObject msg = new org.json.JSONObject();
             msg.put("role", "user"); msg.put("content", prompt);
             body.put("messages", new org.json.JSONArray().put(msg));
@@ -2626,7 +2727,7 @@ public class MainActivity extends Activity {
             return o.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
         } else { // Claude
             org.json.JSONObject body = new org.json.JSONObject();
-            body.put("model", "claude-3-5-haiku-latest");
+            body.put("model", aiModel());
             body.put("max_tokens", 2000);
             org.json.JSONObject msg = new org.json.JSONObject();
             msg.put("role", "user"); msg.put("content", prompt);
@@ -3069,13 +3170,29 @@ public class MainActivity extends Activity {
         styleInput(aiKeyInput);
         aiKeyInput.setText(prefs().getString("aiKey" + aiProvider, ""));
         root.addView(aiKeyInput);
+        root.addView(label("モデル名（直接書き換えもできます）"));
+        aiModelInput = new EditText(this);
+        aiModelInput.setSingleLine(true);
+        aiModelInput.setHint("モデル名");
+        styleInput(aiModelInput);
+        aiModelInput.setText(prefs().getString("aiModel" + aiProvider, AI_MODELS[aiProvider]));
+        root.addView(aiModelInput);
+        Button fetchModels = new Button(this);
+        fetchModels.setText("利用可能なモデルを取得（AIに聞く）");
+        styleButton(fetchModels);
+        fetchModels.setLayoutParams(lp(4, 4));
+        fetchModels.setOnClickListener(v -> fetchModelList());
+        root.addView(fetchModels);
         Button saveKey = new Button(this);
-        saveKey.setText("APIキーを保存");
+        saveKey.setText("APIキー・モデルを保存");
         styleButton(saveKey);
         saveKey.setLayoutParams(lp(4, 4));
         saveKey.setOnClickListener(v -> {
-            prefs().edit().putString("aiKey" + aiProvider,
-                aiKeyInput.getText().toString().trim()).apply();
+            android.content.SharedPreferences.Editor ed = prefs().edit();
+            ed.putString("aiKey" + aiProvider, aiKeyInput.getText().toString().trim());
+            if (aiModelInput != null)
+                ed.putString("aiModel" + aiProvider, aiModelInput.getText().toString().trim());
+            ed.apply();
             Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show();
             refreshAiViews();
         });
