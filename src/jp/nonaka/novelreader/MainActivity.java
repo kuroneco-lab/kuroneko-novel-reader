@@ -763,7 +763,7 @@ public class MainActivity extends Activity {
         root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。なろうとカクヨムの両方から、同じ基準で探します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や既読を間違えて押したときは、「読書履歴」の画面で直せます"));
 
         root.addView(section("書庫の使い方"));
-        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます。「最新化する」ボタンでは、その作品を再ダウンロードして、新しい話や変換の直しを反映できます\n・★／☆で「お気に入り」への登録と解除ができます"));
+        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます。「最新化する」ボタンでは、その作品を再ダウンロードして、新しい話や変換の直しを反映できます\n・★／☆で「お気に入り」への登録と解除ができます\n・書籍情報の「この本を削除」から、その本のEPUBを消せます。読書履歴は残るので、あとからまたダウンロードできます"));
 
         root.addView(section("読書履歴"));
         root.addView(helpText("読んだ本とお気に入りの記録です。書庫から本を消しても、履歴は残ります。\n・📖 の本は書庫にあります。タップでリーダーを開きます\n・⬇ の本は書庫にありません。「さがす」へ移動してダウンロードできます\n・★の付け外しは、書庫の「お気に入り」カテゴリとも連動します"));
@@ -1604,6 +1604,38 @@ public class MainActivity extends Activity {
         } else showWorkInfoDialog(w);
     }
 
+    /** 書庫の本を削除する（確認ダイアログ付き）。EPUBと保存情報を消し、読書履歴は残す */
+    private void confirmDeleteBook(Work w, android.app.AlertDialog infoDlg) {
+        File f = w.libFile;
+        if (f == null) return;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("この本を削除しますか？")
+            .setMessage("『" + w.title + "』のEPUBを削除します。\n読書履歴は残るので、あとからまたダウンロードできます。")
+            .setPositiveButton("削除する", (d, which) -> {
+                boolean ok = f.delete();
+                new File(f.getAbsolutePath() + ".json").delete();
+                try {
+                    org.json.JSONObject o = loadAssignments();
+                    if (o.has(f.getName())) {
+                        o.remove(f.getName());
+                        prefs().edit().putString("assignments", o.toString()).apply();
+                    }
+                } catch (Exception ignored) {}
+                if (f.equals(lastDownloaded)) {
+                    lastDownloaded = null;
+                    readBtn.setEnabled(false);
+                    readBtn.setAlpha(0.35f);
+                    readBtn.setText("ダウンロードした本を読む");
+                }
+                if (infoDlg != null) infoDlg.dismiss();
+                Toast.makeText(this, ok ? "削除しました" : "削除できませんでした", Toast.LENGTH_SHORT).show();
+                refreshList();
+                reloadHistory();
+            })
+            .setNegativeButton("キャンセル", null)
+            .show();
+    }
+
     private void showWorkInfoDialog(Work w) {
         StringBuilder meta = new StringBuilder();
         if (w.libFile != null) meta.append("カテゴリ: ").append(categoryOf(w.libFile)).append("\n");
@@ -1638,6 +1670,20 @@ public class MainActivity extends Activity {
             nt.setGravity(android.view.Gravity.CENTER);
             dlgBox.addView(nt);
         }
+        final android.app.AlertDialog[] infoDlg = new android.app.AlertDialog[1];
+        if (w.libFile != null) {
+            Button delBtn = new Button(this);
+            delBtn.setText("この本を削除");
+            delBtn.setTextSize(15);
+            delBtn.setTextColor(0xFF000000);
+            delBtn.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = dp(16);
+            delBtn.setLayoutParams(dlp);
+            delBtn.setOnClickListener(v -> confirmDeleteBook(w, infoDlg[0]));
+            dlgBox.addView(delBtn);
+        }
         ScrollView dlgScroll = new ScrollView(this);
         dlgScroll.addView(dlgBox);
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
@@ -1662,7 +1708,8 @@ public class MainActivity extends Activity {
                 setStatus("選択: " + w.title + "\n書庫にある作品ですが、そのままダウンロードすると最新化されます（古いEPUBは新しいものに置き換わります）");
             });
         }
-        b.show();
+        infoDlg[0] = b.create();
+        infoDlg[0].show();
     }
 
     private void selectRecResult(Work w) {
@@ -1932,15 +1979,21 @@ public class MainActivity extends Activity {
         return novel;
     }
 
+    /** HTTPエラー（サーバーが応答したもの）。4xxは再試行しても直らないので即失敗にする */
+    private static class HttpStatusException extends Exception {
+        final int code;
+        HttpStatusException(int code, String url) { super("HTTP " + code + " " + url); this.code = code; }
+    }
+
     private String fetch(String url) throws Exception {
         Exception last = null;
-        for (int attempt = 1; attempt <= 3; attempt++) {
+        for (int attempt = 1; attempt <= 5; attempt++) {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) NovelReader/0.1");
                 c.setConnectTimeout(15000); c.setReadTimeout(30000);
                 int code = c.getResponseCode();
-                if (code >= 400) throw new Exception("HTTP " + code + " " + url);
+                if (code >= 400) throw new HttpStatusException(code, url);
                 try (InputStream in = c.getInputStream();
                      BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                     StringBuilder sb = new StringBuilder(); String line;
@@ -1948,8 +2001,10 @@ public class MainActivity extends Activity {
                     return sb.toString();
                 }
             } catch (Exception e) {
+                if (e instanceof HttpStatusException && ((HttpStatusException) e).code < 500) throw e;
+                if (dlCancel) throw e;
                 last = e;
-                if (attempt < 3) { setStatus("再試行 " + attempt + "/3 …"); Thread.sleep(1500L * attempt); }
+                if (attempt < 5) { setStatus("通信を再試行しています " + attempt + "/5 …"); Thread.sleep(2000L * attempt); }
             }
         }
         throw last;
