@@ -754,16 +754,16 @@ public class MainActivity extends Activity {
         root.addView(helpText("「小説家になろう」と「カクヨム」の小説を全話ダウンロードして、縦書きのEPUBで保存します。保存した本はBOOX標準のリーダーで読めます。お気に入りや既読の記録から好みを学習して、新しい作品をおすすめする機能もあります。"));
 
         root.addView(section("小説を探して保存する"));
-        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果をタップすると選ばれて、下の「②ダウンロード」に作品名が出ます\n4. 「ダウンロード」を押すと全話を取得してEPUBで保存します。話数が多いと時間がかかります。終わるまで画面を閉じないでください\n5. 保存が終わると、自動でリーダーが開きます\n\n作品のURLが分かっているときは、「①URLから取り込む」に貼っても保存できます。"));
+        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果をタップすると選ばれて、下の「②ダウンロード」に作品名が出ます\n4. 「ダウンロード」を押すと全話を取得してEPUBで保存します。話数が多いと時間がかかります。終わるまで画面を閉じないでください\n5. 保存が終わると「読む：○○」ボタンが押せるようになり、押すとリーダーで開きます。ダウンロードのあいだ、このボタンは押せません\n\n作品のURLが分かっているときは、「①URLから取り込む」に貼っても保存できます。"));
 
         root.addView(section("結果一覧のボタン"));
         root.addView(helpText("・タップ: ダウンロードする作品として選びます\n・長押し: あらすじなどの書籍情報が出ます\n・★／☆: お気に入りの登録と解除（好みの学習に使います）\n・既読: 読んだことにします（おすすめに出なくなります）\n・▲前へ／▼次へ: 一覧を1画面分ずつ送ります"));
 
         root.addView(section("おすすめの使い方"));
-        root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や既読を間違えて押したときは、「読書履歴」の画面で直せます"));
+        root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。なろうとカクヨムの両方から、同じ基準で探します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や既読を間違えて押したときは、「読書履歴」の画面で直せます"));
 
         root.addView(section("書庫の使い方"));
-        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするとリーダーで開きます\n・本を長押しすると、書籍情報の表示と、カテゴリへの移動ができます"));
+        root.addView(helpText("・上のカテゴリボタンで本を絞り込めます。カテゴリは追加・名前の変更・削除ができます\n・本をタップするか、右端の📖を押すとリーダーで開きます\n・本を長押しすると書籍情報が出ます。今入っているカテゴリも表示され、その中のボタンからカテゴリへの移動ができます\n・★／☆で「お気に入り」への登録と解除ができます"));
 
         root.addView(section("読書履歴"));
         root.addView(helpText("読んだ本とお気に入りの記録です。書庫から本を消しても、履歴は残ります。\n・📖 の本は書庫にあります。タップでリーダーを開きます\n・⬇ の本は書庫にありません。「さがす」へ移動してダウンロードできます\n・★の付け外しは、書庫の「お気に入り」カテゴリとも連動します"));
@@ -772,7 +772,7 @@ public class MainActivity extends Activity {
         root.addView(helpText("AIを使うと、好みの分析とおすすめの並べ替えが賢くなります。使わなくても、他の機能は全部動きます。\n1. 「設定」タブでAIの種類を選びます（Geminiは無料枠があります。OpenAIとClaudeのAPIは有料です）\n2. 各社のサイトでAPIキーを発行し、貼り付けて「APIキー・モデルを保存」を押します。キーはこの端末の中だけに保存されます\n3. 「利用可能なモデルを取得（AIに聞く）」を押すと、今使えるモデルが一覧で出ます。太字の「（おすすめ）」が目安です\n・「AIで好みを抽出」: お気に入りから好みの傾向を文章にします\n・「AI検索」: おすすめの候補をAIが並べ替えます"));
 
         root.addView(section("困ったとき"));
-        root.addView(helpText("・ダウンロードが途中で止まる: BOOXの設定で、このアプリの「フリーズ」を解除し、電池の最適化を外してください\n・AIでエラーが出る: モデルが提供終了になっている可能性があります。「利用可能なモデルを取得」で、太字のおすすめに切り替えてください\n・本の組版が古いまま: EPUBは保存した時点の内容です。新しい表示で読み直したいときは、もう一度ダウンロードしてください\n・アプリの更新は必ず「上書きインストール」で。アンインストールすると、保存した本が消えてしまいます"));
+        root.addView(helpText("・ダウンロードが途中で止まる: BOOXの設定で、このアプリの「フリーズ」を解除し、電池の最適化を外してください\n・AIでエラーが出る: モデルが提供終了になっている可能性があります。「利用可能なモデルを取得」で、太字のおすすめに切り替えてください\n・本の組版が古いまま: EPUBは保存した時点の内容です。新しい表示で読み直したいときは、もう一度ダウンロードしてください\n・「…」や「――」が横向きに見える: 古い変換で保存されたEPUBです。もう一度ダウンロードすると、縦書き用の字形で保存し直されます\n・アプリの更新は必ず「上書きインストール」で。アンインストールすると、保存した本が消えてしまいます"));
 
         Button back2 = new Button(this);
         back2.setText("← トップへ戻る");
@@ -1415,7 +1415,11 @@ public class MainActivity extends Activity {
         final int maxEp = 0; // 常に全話取得
         running = true;
         dlCancel = false;
-        runOnUiThread(() -> { if (cancelBtn != null) { cancelBtn.setVisibility(View.VISIBLE); cancelBtn.setEnabled(true); } });
+        runOnUiThread(() -> {
+            if (cancelBtn != null) { cancelBtn.setVisibility(View.VISIBLE); cancelBtn.setEnabled(true); }
+            // 新しいダウンロードを始めたら「読む」ボタンは非アクティブに戻す（完了時に新しい本で有効化される）
+            if (readBtn != null) { readBtn.setEnabled(false); readBtn.setAlpha(0.35f); }
+        });
         // ダウンロード中は画面を消さず、BOOXのフリーズ対象になりにくくする
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try {
@@ -1536,6 +1540,7 @@ public class MainActivity extends Activity {
 
     private void showWorkInfoDialog(Work w) {
         StringBuilder meta = new StringBuilder();
+        if (w.libFile != null) meta.append("カテゴリ: ").append(categoryOf(w.libFile)).append("\n");
         if (!w.author.isEmpty()) meta.append("作者: ").append(w.author).append("\n");
         if (!w.site.isEmpty()) meta.append("サイト: ").append(w.site).append("\n");
         if (!w.genre.isEmpty()) meta.append("ジャンル: ").append(w.genre).append("\n");
@@ -1891,6 +1896,8 @@ public class MainActivity extends Activity {
         h = h.replaceAll("<p[^>]*>", "<p>");
         h = h.replaceAll("<br[^>]*>", "<br/>");
         h = h.replaceAll("<ruby[^>]*>", "<ruby>").replaceAll("<rt[^>]*>", "<rt>").replaceAll("<rb[^>]*>", "<rb>");
+        // ルビの<rp>（括弧のフォールバック）は中身ごと除去する。タグだけ消すと（ ）が本文に残ってしまう
+        h = h.replaceAll("(?is)<rp[^>]*>.*?</rp>", "");
         // strip other tags but keep p, br, ruby, rt, rb
         h = h.replaceAll("<(?!/?(p|br|ruby|rt|rb)\\b)[^>]+>", "");
         h = h.replace("&nbsp;", "　");
@@ -1902,6 +1909,9 @@ public class MainActivity extends Activity {
         h = h.replaceAll("<p>(?=[「『（【])",
             "<p style=\"text-indent:0;margin:0;padding:0;\">");
         h = h.replace("<p>", "<p style=\"text-indent:1em;margin:0;padding:0;\">");
+        // 縦書きで横向きのまま表示されてしまう記号を、縦書き用の字形に置き換える（NeoReaderが回転してくれないため）
+        h = h.replace('\u2026', '\uFE19').replace('\u2015', '\uFE31').replace('\u2014', '\uFE31')
+             .replace('\u2022', '\u30FB').replace('\uFF71', '\u30FB');
         return fullwidthDigits(h);
     }
 
