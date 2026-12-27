@@ -865,6 +865,11 @@ public class MainActivity extends Activity {
                     read.setPadding(0, 0, 0, 0);
                     read.setOnClickListener(v -> openBook(f));
                     row.addView(read);
+                    // 長押しは行そのものに付ける（ListView側の長押しはボタン入りの行で拾われないため、他の一覧と同じ方式に統一）
+                    android.view.View.OnLongClickListener info = v -> { showWorkInfo(metaWork(f)); return true; };
+                    row.setOnLongClickListener(info);
+                    tv.setOnLongClickListener(info);
+                    av.setOnLongClickListener(info);
                 }
                 return row;
             }
@@ -872,10 +877,6 @@ public class MainActivity extends Activity {
         listView.setAdapter(libraryAdapter);
         styleList(listView);
         listView.setOnItemClickListener((p, v, pos, id) -> { if (pos < books.size()) openBook(books.get(pos)); });
-        listView.setOnItemLongClickListener((p, v, pos, id) -> {
-            if (pos < books.size()) showWorkInfo(metaWork(books.get(pos)));
-            return true;
-        });
         root.addView(listView, new LinearLayout.LayoutParams(-1, 0, 1));
         return root;
     }
