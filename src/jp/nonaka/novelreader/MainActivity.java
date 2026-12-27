@@ -587,7 +587,7 @@ public class MainActivity extends Activity {
 
     private android.widget.FrameLayout.LayoutParams bottomMenuParams() {
         android.widget.FrameLayout.LayoutParams p =
-            new android.widget.FrameLayout.LayoutParams(-1, dp(64));
+            new android.widget.FrameLayout.LayoutParams(-1, dp(68));
         p.gravity = android.view.Gravity.BOTTOM;
         return p;
     }
@@ -602,7 +602,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 5; i++) {
             Button btn = new Button(this);
             btn.setText(labels[i]);
-            btn.setTextSize(13);
+            btn.setTextSize(16);
             btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             btn.setAllCaps(false);
             final int idx = i;
@@ -648,7 +648,7 @@ public class MainActivity extends Activity {
         btn.setAllCaps(false);
         btn.setMinHeight(dp(84));
         btn.setPadding(dp(8), dp(10), dp(8), dp(10));
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -2, 1);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, -1, 1);
         mp.leftMargin = dp(5); mp.rightMargin = dp(5);
         btn.setLayoutParams(mp);
         return btn;
@@ -752,7 +752,9 @@ public class MainActivity extends Activity {
         Button libraryBtn = gridButton("書庫", "保存済みEPUB");
         libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
         grow1.addView(libraryBtn);
-        root.addView(grow1);
+        LinearLayout.LayoutParams rp1 = new LinearLayout.LayoutParams(-1, 0, 1);
+        rp1.topMargin = dp(5); rp1.bottomMargin = dp(5);
+        root.addView(grow1, rp1);
 
         LinearLayout grow2 = gridRow();
         Button histBtn = gridButton("読書履歴", "読んだ本の管理");
@@ -761,7 +763,9 @@ public class MainActivity extends Activity {
         Button setBtn = gridButton("設定", "AI・データ管理");
         setBtn.setOnClickListener(v -> showScreen(settingsScreen));
         grow2.addView(setBtn);
-        root.addView(grow2);
+        LinearLayout.LayoutParams rp2 = new LinearLayout.LayoutParams(-1, 0, 1);
+        rp2.topMargin = dp(5); rp2.bottomMargin = dp(5);
+        root.addView(grow2, rp2);
 
         Button helpBtn = new Button(this);
         helpBtn.setText("使い方");
@@ -772,6 +776,9 @@ public class MainActivity extends Activity {
         helpBtn.setLayoutParams(lp(8, 4));
         helpBtn.setOnClickListener(v -> showScreen(helpScreen));
         root.addView(helpBtn);
+
+        View topSpacer = new View(this);
+        root.addView(topSpacer, new LinearLayout.LayoutParams(-1, 0, 1));
 
         TextView ver = new TextView(this);
         try {
@@ -786,7 +793,8 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(cBg());
-        scroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        scroll.setFillViewport(true);
+        scroll.addView(root, new ScrollView.LayoutParams(-1, -1));
         return scroll;
     }
 
