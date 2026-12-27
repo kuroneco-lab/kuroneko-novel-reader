@@ -329,7 +329,7 @@ public class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(MainActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setBackgroundColor(searchList && pos == selectedResult ? 0xFFBBBBBB : 0xFFFFFFFF);
-            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            row.setPadding(dp(10), dp(8), dp(12), dp(8));
             TextView tv = new TextView(MainActivity.this);
             StringBuilder t = new StringBuilder(w.title);
             StringBuilder a = new StringBuilder();
@@ -1562,7 +1562,8 @@ public class MainActivity extends Activity {
 
     private String unescape(String s) {
         return s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-                .replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ");
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'")
+                .replace("&#039;", "'").replace("&apos;", "'").replace("&nbsp;", " ");
     }
 
     static class Episode { String title; String html; File tmp; long chars; }
@@ -1600,7 +1601,7 @@ public class MainActivity extends Activity {
         Novel novel = new Novel();
         novel.site = "なろう";
         novel.sourceUrl = host + "/" + ncode + "/";
-        novel.title = firstGroup(index, "<title>([^<]+)</title>", "無題").trim();
+        novel.title = unescape(firstGroup(index, "<title>([^<]+)</title>", "無題")).trim();
         try {
             String mj = fetch("https://api.syosetu.com/novelapi/api/?out=json&of=t-w-s-k-g&ncode=" + ncode);
             org.json.JSONArray ma = new org.json.JSONArray(mj);
@@ -1648,7 +1649,7 @@ public class MainActivity extends Activity {
             if (dlCancel) throw new Exception("ダウンロードを中止しました");
             String page = fetch(host + "/" + ncode + "/" + num + "/");
             Episode ep = new Episode();
-            ep.title = stripTags(firstGroup(page, "p-novel__title[^>]*>(.*?)</", "第" + num + "話")).trim();
+            ep.title = unescape(stripTags(firstGroup(page, "p-novel__title[^>]*>(.*?)</", "第" + num + "話"))).trim();
             if (ep.title.isEmpty()) ep.title = "第" + num + "話";
             ep.html = extractNarouBody(page);
             offload(ep);
@@ -1683,7 +1684,7 @@ public class MainActivity extends Activity {
         }
         fillKakuyomuMeta(novel, index, workId);
         String og = firstGroup(index, "property=\"og:title\" content=\"([^\"]+)\"", "無題");
-        novel.title = og.replaceAll("\\s*-\\s*カクヨム$", "").replaceAll("（[^）]*）$", "").trim();
+        novel.title = unescape(og).replaceAll("\\s*-\\s*カクヨム$", "").replaceAll("（[^）]*）$", "").trim();
         LinkedHashSet<String> links = new LinkedHashSet<>();
         Matcher em = Pattern.compile("\"Episode:(\\d+)\":\\{\"__typename\":\"Episode\"").matcher(index);
         while (em.find()) links.add(em.group(1));
@@ -1702,7 +1703,7 @@ public class MainActivity extends Activity {
             if (dlCancel) throw new Exception("ダウンロードを中止しました");
             String page = fetch("https://kakuyomu.jp/works/" + workId + "/episodes/" + id);
             Episode ep = new Episode();
-            ep.title = stripTags(firstGroup(page, "widget-episodeTitle[^>]*>(.*?)</", "第" + i + "話")).trim();
+            ep.title = unescape(stripTags(firstGroup(page, "widget-episodeTitle[^>]*>(.*?)</", "第" + i + "話"))).trim();
             if (ep.title.isEmpty()) ep.title = "第" + i + "話";
             String body = firstGroup(page, "(?s)widget-episodeBody[^>]*>(.*?)</div>\\s*</div>", "");
             ep.html = cleanHtml(body);
@@ -1895,7 +1896,7 @@ public class MainActivity extends Activity {
             String page = fetch("https://kakuyomu.jp/works/" + m.group(1));
             w.site = "カクヨム";
             String og = firstGroup(page, "property=\"og:title\" content=\"([^\"]+)\"", "");
-            w.title = og.replaceAll("\\s*-\\s*カクヨム$", "").trim();
+            w.title = unescape(og).replaceAll("\\s*-\\s*カクヨム$", "").trim();
             fillKakuyomuMeta(w, page, m.group(1));
             try {
                 String aid = firstGroup(page, "\"author\":\\{\"__ref\":\"UserAccount:(\\d+)\"", "");
@@ -2125,9 +2126,15 @@ public class MainActivity extends Activity {
     private void expandList(android.widget.ListView lv) {
         android.widget.ListAdapter a = lv.getAdapter();
         if (a == null) return;
+        int w = lv.getWidth() - lv.getPaddingLeft() - lv.getPaddingRight();
+        if (w <= 0) {
+            // まだレイアウトされていない: 画面幅から推定して測り、表示後に実幅で測り直す
+            w = getResources().getDisplayMetrics().widthPixels - dp(36);
+            lv.post(() -> expandList(lv));
+        }
         int total = 0;
         int widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(
-            Math.max(lv.getWidth(), dp(320)), android.view.View.MeasureSpec.AT_MOST);
+            w, android.view.View.MeasureSpec.EXACTLY);
         int heightSpec = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED);
         for (int i = 0; i < a.getCount(); i++) {
             View item = a.getView(i, null, lv);
