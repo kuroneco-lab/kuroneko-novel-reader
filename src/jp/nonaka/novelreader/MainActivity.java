@@ -2544,7 +2544,11 @@ public class MainActivity extends Activity {
         int code = c.getResponseCode();
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         String resp = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
-        if (code >= 400) throw new Exception("AIの呼び出しに失敗（HTTP " + code + "）");
+        if (code >= 400) {
+            String detail = resp == null ? "" : resp.trim();
+            if (detail.length() > 200) detail = detail.substring(0, 200);
+            throw new Exception("AIの呼び出しに失敗（HTTP " + code + "）" + (detail.isEmpty() ? "" : ": " + detail));
+        }
         return resp;
     }
 
@@ -2604,7 +2608,7 @@ public class MainActivity extends Activity {
             content.put("parts", new org.json.JSONArray().put(part));
             contents.put(content);
             body.put("contents", contents);
-            String resp = httpPost("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + key,
+            String resp = httpPost("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + key,
                 body.toString(), null);
             org.json.JSONObject o = new org.json.JSONObject(resp);
             return o.getJSONArray("candidates").getJSONObject(0)
