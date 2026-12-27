@@ -827,6 +827,7 @@ public class MainActivity extends Activity {
         styleList(resultView);
         framedScroll(resultView);
         root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(360)));
+        root.addView(pageButtons(resultView));
 
         root.addView(section("② ダウンロード"));
         targetInfo = new TextView(this);
@@ -2122,6 +2123,41 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 枠内リスト用のページ送りボタン（▲前へ／▼次へ）。電子ペーパー向けに即時ジャンプする */
+    private LinearLayout pageButtons(final android.widget.ListView lv) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(lp(4, 8));
+        Button prev = new Button(this);
+        prev.setText("▲ 前へ");
+        Button next = new Button(this);
+        next.setText("▼ 次へ");
+        for (Button b : new Button[]{prev, next}) {
+            b.setBackground(box(0xFFFFFFFF, 0xFF000000, 2));
+            b.setTextColor(0xFF000000);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setTextSize(15); b.setAllCaps(false);
+            b.setMinHeight(dp(48));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.leftMargin = dp(3); p.rightMargin = dp(3);
+            b.setLayoutParams(p);
+            row.addView(b);
+        }
+        prev.setOnClickListener(v -> pageScroll(lv, -1));
+        next.setOnClickListener(v -> pageScroll(lv, 1));
+        return row;
+    }
+
+    private void pageScroll(android.widget.ListView lv, int dir) {
+        int count = lv.getCount();
+        if (count == 0) return;
+        int first = lv.getFirstVisiblePosition();
+        int last = lv.getLastVisiblePosition();
+        int page = Math.max(1, last - first);
+        int target = dir > 0 ? Math.min(count - 1, first + page) : Math.max(0, first - page);
+        lv.setSelection(target);
+    }
+
     /** ListViewを全行分の高さに広げる（外側のScrollViewと競合させない） */
     private void expandList(android.widget.ListView lv) {
         android.widget.ListAdapter a = lv.getAdapter();
@@ -2199,6 +2235,7 @@ public class MainActivity extends Activity {
         framedScroll(lv);
         root.addView(label("おすすめ一覧（タップで選択／長押しで書籍情報）"));
         root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
+        root.addView(pageButtons(lv));
 
         TextView aiNote = new TextView(this);
         aiNote.setText("AIの種類とAPIキーは「設定」タブで変更できます");
