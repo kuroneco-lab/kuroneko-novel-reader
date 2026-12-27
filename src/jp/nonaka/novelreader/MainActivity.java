@@ -1479,6 +1479,7 @@ public class MainActivity extends Activity {
             if (cancelBtn != null) { cancelBtn.setVisibility(View.VISIBLE); cancelBtn.setEnabled(true); }
             // 新しいダウンロードを始めたら「読む」ボタンは非アクティブに戻す（完了時に新しい本で有効化される）
             if (readBtn != null) { readBtn.setEnabled(false); readBtn.setAlpha(0.35f); }
+            scrollFindToBottom();
         });
         // ダウンロード中は画面を消さず、BOOXのフリーズ対象になりにくくする
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1535,8 +1536,7 @@ public class MainActivity extends Activity {
                     + "\n「ダウンロードした本を読む」か書庫から開けます");
                 runOnUiThread(() -> {
                     refreshList();
-                    if (findScroll != null)
-                        findScroll.post(() -> findScroll.smoothScrollBy(0, dp(400)));
+                    scrollFindToBottom();
                     readBtn.setEnabled(true);
                     readBtn.setAlpha(1f);
                     readBtn.setText("読む：" + novel.title);
@@ -1547,6 +1547,7 @@ public class MainActivity extends Activity {
                 setStatus("失敗: " + e.getMessage());
             } finally {
                 hideProgress();
+                scrollFindToBottom();
                 runOnUiThread(() -> { if (cancelBtn != null) cancelBtn.setVisibility(View.GONE); });
                 running = false;
                 runOnUiThread(() -> getWindow().clearFlags(
@@ -2387,6 +2388,11 @@ public class MainActivity extends Activity {
     private void scrollToDownload() {
         if (findScroll != null && downloadPanel != null)
             findScroll.post(() -> findScroll.scrollTo(0, Math.max(0, downloadPanel.getTop() - dp(8))));
+    }
+
+    /** さがす画面を一番下までスクロールする（ステータスや「読む」ボタンが見えるように） */
+    private void scrollFindToBottom() {
+        if (findScroll != null) findScroll.post(() -> findScroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
     /** 枠内リスト: スクロールバーは位置表示のみ（常時表示）。
