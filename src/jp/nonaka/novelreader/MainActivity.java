@@ -3024,19 +3024,22 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setLayoutParams(lp(4, 8));
-        Button prev = new Button(this);
+        TextView prev = new TextView(this);
         prev.setText("▲ 前へ");
-        Button next = new Button(this);
+        TextView next = new TextView(this);
         next.setText("▼ 次へ");
-        for (Button b : new Button[]{prev, next}) {
-            styleOutlineBtn(b);
+        for (TextView b : new TextView[]{prev, next}) {
+            // v2.44: TextView 化して中ピル（28dp）にそろえる（Button は端末側の
+            // 最小高さが勝って縮まないため）。見た目は従来の枠線ボタンと同じ
+            b.setBackground(pillOutline(cBorderStrong()));
+            b.setTextColor(cText());
             b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            b.setTextSize(15); b.setAllCaps(false);
-            // v2.43: ページ送りボタンは中ピル（28dp）にそろえる。縦パディングを
-            // 上下2dpに詰めて、15sp の文字が 28dp に収まって切れないようにする
-            b.setMinHeight(dp(28));
-            b.setPadding(b.getPaddingLeft(), dp(2), b.getPaddingRight(), dp(2));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            b.setTextSize(15);
+            b.setGravity(android.view.Gravity.CENTER);
+            b.setSingleLine(true);
+            b.setClickable(true);
+            b.setPadding(dp(10), 0, dp(10), 0);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(28), 1);
             p.leftMargin = dp(3); p.rightMargin = dp(3);
             b.setLayoutParams(p);
         }
@@ -3359,18 +3362,19 @@ public class MainActivity extends Activity {
                     shown++;
                     final String tag = t;
                     final boolean on = !ex.contains(tag);
-                    Button chip = new Button(MainActivity.this);
+                    TextView chip = new TextView(MainActivity.this);
                     chip.setText((on ? "★ " : "☆ ") + tag);
                     chip.setTextSize(13);
                     chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                    chip.setAllCaps(false);
-                    // v2.43: 好みタグチップは中ピル（28dp）にそろえる。縦パディングも
-                    // 詰めて、13sp の文字が 28dp に収まるようにする
-                    chip.setMinHeight(dp(28));
-                    chip.setPadding(chip.getPaddingLeft(), dp(2),
-                        chip.getPaddingRight(), dp(2));
+                    chip.setGravity(android.view.Gravity.CENTER);
+                    chip.setSingleLine(true);
+                    chip.setClickable(true);
+                    // v2.44: 好みタグチップを TextView 化して中ピル（28dp）にそろえる。
+                    // Button は端末側の最小高さ（約40dp）が勝って縮まないため、
+                    // 高さを LayoutParams で 28dp 固定にする
+                    chip.setPadding(dp(10), 0, dp(10), 0);
                     styleToggleBtn(chip, on);
-                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(28), 1);
                     cp.leftMargin = dp(2); cp.rightMargin = dp(2);
                     chip.setLayoutParams(cp);
                     chip.setOnClickListener(v -> {
@@ -4453,12 +4457,13 @@ public class MainActivity extends Activity {
         styleInput(histSearchInput);
         histSearchInput.setTextSize(16);
         // v2.31: 右端の一括消去ボタンに文字が重ならないよう右パディングを広げる
-        // v2.40: 並び替えボタンと高さをそろえるため高さ32dp固定・縦パディング0にし、
+        // v2.40: 並び替えボタンと高さをそろえるため高さ固定・縦パディング0にし、
         // 文字は縦中央に置く（右パディング44dp は一括消去ボタン用に維持）
+        // v2.44: 並び替えピルの中ピル（28dp）化に合わせ、検索欄も 28dp にそろえる
         histSearchInput.setPadding(histSearchInput.getPaddingLeft(), 0,
             dp(44), 0);
         histSearchInput.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        histSearchInput.setLayoutParams(new android.widget.FrameLayout.LayoutParams(-1, dp(32)));
+        histSearchInput.setLayoutParams(new android.widget.FrameLayout.LayoutParams(-1, dp(28)));
         histSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
             public void onTextChanged(CharSequence cs, int a, int b, int c) {}
@@ -4675,17 +4680,22 @@ public class MainActivity extends Activity {
 
     /** v2.3: 読書一覧の並び替えボタン（タップで 登録順→タイトル順→最近変更順。選択は保存する）
         v2.40: 検索入力欄と高さをそろえるため、ピル形のまま高さ32dpにした */
-    private Button histSortButton() {
+    private TextView histSortButton() {
         final String[] labels = {"登録順", "タイトル順", "最近変更順"};
         histSort = prefs().getInt("histSort", 0);
         if (histSort < 0 || histSort > 2) histSort = 0;
-        final Button b = new Button(this);
-        styleOutlineBtn(b);
+        // v2.44: TextView 化して中ピル（28dp）にそろえる（Button は端末側の
+        // 最小高さが勝って縮まないため）。見た目は従来の枠線ボタンと同じ
+        final TextView b = new TextView(this);
+        b.setBackground(pillOutline(cBorderStrong()));
+        b.setTextColor(cText());
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setTextSize(14);
-        b.setAllCaps(false);
-        b.setMinHeight(dp(32));
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setClickable(true);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(28)));
         b.setText("並び替え：" + labels[histSort] + " ▽");
         b.setOnClickListener(v -> {
             histSort = (histSort + 1) % labels.length;
