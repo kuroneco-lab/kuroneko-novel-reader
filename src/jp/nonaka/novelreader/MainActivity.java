@@ -4103,23 +4103,38 @@ public class MainActivity extends Activity {
 
     private View buildHistoryScreen() {
         LinearLayout root = screenRoot();
-        root.addView(section("読書一覧"));
+        // v2.35: 見出しと件数行を1行に統合して上部を詰める（historyInfo は従来どおり他所から setText される）
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        headRow.setLayoutParams(lp(6, 2));
+        TextView headTitle = new TextView(this);
+        headTitle.setText("読書一覧");
+        headTitle.setTextSize(20); headTitle.setTextColor(cText());
+        headTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        headRow.addView(headTitle);
         historyInfo = new TextView(this);
-        historyInfo.setTextSize(16); historyInfo.setTextColor(cText());
-        root.addView(historyInfo);
+        historyInfo.setTextSize(14); historyInfo.setTextColor(cText());
+        historyInfo.setSingleLine(true);
+        historyInfo.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams hip = new LinearLayout.LayoutParams(0, -2, 1);
+        hip.leftMargin = dp(10);
+        historyInfo.setLayoutParams(hip);
+        headRow.addView(historyInfo);
+        root.addView(headRow);
         // v2.3: 更新チェック行
         LinearLayout updRow = new LinearLayout(this);
         updRow.setOrientation(LinearLayout.HORIZONTAL);
         updRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        updRow.setLayoutParams(lp(2, 2));
+        updRow.setLayoutParams(lp(0, 2));
         updCheckBtn = new Button(this);
         updCheckBtn.setText("更新チェック");
         stylePrimaryBtn(updCheckBtn);
         updCheckBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         updCheckBtn.setTextSize(15);
         updCheckBtn.setAllCaps(false);
-        updCheckBtn.setMinHeight(dp(44));
-        updCheckBtn.setPadding(dp(16), dp(6), dp(16), dp(6));
+        updCheckBtn.setMinHeight(dp(36));
+        updCheckBtn.setPadding(dp(14), dp(3), dp(14), dp(3));
         updCheckBtn.setOnClickListener(v -> startUpdateCheck());
         updRow.addView(updCheckBtn);
         updCheckInfo = new TextView(this);
@@ -4134,15 +4149,15 @@ public class MainActivity extends Activity {
         LinearLayout findRow = new LinearLayout(this);
         findRow.setOrientation(LinearLayout.HORIZONTAL);
         findRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        findRow.setLayoutParams(lp(2, 4));
+        findRow.setLayoutParams(lp(0, 2));
         histSearchInput = new EditText(this);
         histSearchInput.setSingleLine(true);
         histSearchInput.setHint("タイトル・作者で検索");
         styleInput(histSearchInput);
         histSearchInput.setTextSize(16);
         // v2.31: 右端の一括消去ボタンに文字が重ならないよう右パディングを広げる
-        histSearchInput.setPadding(histSearchInput.getPaddingLeft(), histSearchInput.getPaddingTop(),
-            dp(44), histSearchInput.getPaddingBottom());
+        histSearchInput.setPadding(histSearchInput.getPaddingLeft(), dp(6),
+            dp(44), dp(6));
         histSearchInput.setLayoutParams(new android.widget.FrameLayout.LayoutParams(-1, -2));
         histSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
@@ -4185,7 +4200,7 @@ public class MainActivity extends Activity {
         histFavScroll.addView(histFavBar);
         histFavMarkL = chipMark();
         histFavMarkR = chipMark();
-        root.addView(chipScrollWrap(histFavScroll, histFavMarkL, histFavMarkR, true), lp(4, 4));
+        root.addView(chipScrollWrap(histFavScroll, histFavMarkL, histFavMarkR, true), lp(2, 2));
         rebuildHistFavBar();
         histGenreScroll = new android.widget.HorizontalScrollView(this);
         histGenreBar = new LinearLayout(this);
@@ -4193,11 +4208,15 @@ public class MainActivity extends Activity {
         histGenreScroll.addView(histGenreBar);
         histGenreMarkL = chipMark();
         histGenreMarkR = chipMark();
-        root.addView(chipScrollWrap(histGenreScroll, histGenreMarkL, histGenreMarkR, false), lp(0, 6));
+        root.addView(chipScrollWrap(histGenreScroll, histGenreMarkL, histGenreMarkR, false), lp(0, 4));
         Button aiCatsBtn = new Button(this);
         aiCatsBtn.setText("AIでカテゴリを整理");
         styleButton(aiCatsBtn);
-        aiCatsBtn.setLayoutParams(lp(2, 6));
+        // v2.35: 上部を詰めるため、この画面のAIボタンだけ高さと余白を個別に詰める
+        aiCatsBtn.setMinHeight(dp(36));
+        aiCatsBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+        aiCatsBtn.setTextSize(15);
+        aiCatsBtn.setLayoutParams(lp(0, 2));
         aiCatsBtn.setOnClickListener(v -> runAiCategorize());
         root.addView(aiCatsBtn);
         histEmptyView = new TextView(this);
@@ -4358,8 +4377,8 @@ public class MainActivity extends Activity {
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setTextSize(14);
         b.setAllCaps(false);
-        b.setMinHeight(dp(44));
-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
+        b.setMinHeight(dp(40));
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
         b.setText("並び替え：" + labels[histSort] + " ▽");
         b.setOnClickListener(v -> {
             histSort = (histSort + 1) % labels.length;
@@ -4683,8 +4702,8 @@ public class MainActivity extends Activity {
         b.setTextSize(13);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        b.setMinHeight(dp(28));
-        b.setPadding(dp(10), dp(1), dp(10), dp(1));
+        b.setMinHeight(dp(24));
+        b.setPadding(dp(10), dp(0), dp(10), dp(0));
         styleToggleBtn(b, sel);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
