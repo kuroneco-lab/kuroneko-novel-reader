@@ -448,7 +448,7 @@ public class MainActivity extends Activity {
             LinearLayout side = new LinearLayout(MainActivity.this);
             side.setOrientation(LinearLayout.HORIZONTAL);
             side.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            TextView anPill = animePill(w.anime);
+            TextView anPill = animePill(w.anime, true);
             anPill.setOnClickListener(v -> {
                 setHistoryAnime(w, !w.anime);
                 self.notifyDataSetChanged();
@@ -2107,10 +2107,11 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** なろう公式APIで検索。戻り値: Work のリスト（タグ・あらすじ付き） */
+    /** なろう公式APIで検索。戻り値: Work のリスト（タグ・あらすじ付き）
+        v2.42: 取得上限を lim=30 → lim=100 に増やした（差し引きは取得後に効く） */
     private List<Work> searchNarou(String kw, int oi, int gi, int si) throws Exception {
         String q = java.net.URLEncoder.encode(kw, "UTF-8");
-        StringBuilder u = new StringBuilder("https://api.syosetu.com/novelapi/api/?out=json&lim=30&of=t-n-w-s-k-g-ga-e-nt&word=").append(q);
+        StringBuilder u = new StringBuilder("https://api.syosetu.com/novelapi/api/?out=json&lim=100&of=t-n-w-s-k-g-ga-e-nt&word=").append(q);
         if (!ORDER_NAROU[oi].isEmpty()) u.append("&order=").append(ORDER_NAROU[oi]);
         if (!GENRE_NAROU[gi].isEmpty()) u.append("&").append(GENRE_NAROU[gi]);
         if (!STATUS_NAROU[si].isEmpty()) u.append("&type=").append(STATUS_NAROU[si]);
@@ -2120,14 +2121,15 @@ public class MainActivity extends Activity {
         for (int i = 1; i < arr.length(); i++) {
             org.json.JSONObject o = arr.getJSONObject(i);
             Work w = new Work();
-            w.title = o.optString("title", "無題");
+            // v2.42: API の JSON は &#39; 等のエスケープを含むことがあるので unescape する
+            w.title = unescape(o.optString("title", "無題"));
             String ncode = o.optString("ncode", "").toLowerCase();
-            w.author = o.optString("writer", "");
+            w.author = unescape(o.optString("writer", ""));
             w.site = "なろう";
             w.url = "https://ncode.syosetu.com/" + ncode + "/";
             w.key = "narou:" + ncode;
-            w.story = o.optString("story", "");
-            w.tags = o.optString("keyword", "");
+            w.story = unescape(o.optString("story", ""));
+            w.tags = unescape(o.optString("keyword", ""));
             w.genre = narouGenreName(o.optInt("genre", 0));
             w.episodes = o.optInt("general_all_no", 0);
             w.serial = narouSerial(o.optInt("novel_type", 0), o.optInt("end", -1));
@@ -2155,27 +2157,35 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** カクヨム検索ページを解析。戻り値: Work のリスト */
+    /** カクヨム検索ページを解析。戻り値: Work のリスト
+        v2.42: 上限を20件→40件にし、1ページ目を取り切っても上限に届かない場合は
+        2ページ目（&page=2）も取得して続ける。重複は seen で除き、そのページで
+        新しい作品が無ければ止める */
     private List<Work> searchKakuyomu(String kw, int oi, int gi, int si) throws Exception {
         String q = java.net.URLEncoder.encode(kw, "UTF-8");
         StringBuilder u = new StringBuilder("https://kakuyomu.jp/search?q=").append(q);
         if (!ORDER_KAKU[oi].isEmpty()) u.append("&order=").append(ORDER_KAKU[oi]);
         if (!GENRE_KAKU[gi].isEmpty()) u.append("&genre_name=").append(GENRE_KAKU[gi]);
         if (!STATUS_KAKU[si].isEmpty()) u.append("&serial_status=").append(STATUS_KAKU[si]);
-        String page = fetch(u.toString());
         List<Work> out = new ArrayList<>();
         LinkedHashSet<String> seen = new LinkedHashSet<>();
-        Matcher m = Pattern.compile(
-            "href=\"/works/(\\d+)\" class=\"[^\"]*hoverblue[^\"]*\">([^<]+)</a>").matcher(page);
-        while (m.find() && out.size() < 20) {
-            String id = m.group(1);
-            String t = unescape(m.group(2)).trim();
-            if (t.isEmpty() || !seen.add(id)) continue;
-            Work w = new Work();
-            w.title = t; w.site = "カクヨム";
-            w.url = "https://kakuyomu.jp/works/" + id;
-            w.key = "kakuyomu:" + id;
-            out.add(w);
+        Pattern pat = Pattern.compile(
+            "href=\"/works/(\\d+)\" class=\"[^\"]*hoverblue[^\"]*\">([^<]+)</a>");
+        for (int pg = 1; pg <= 2 && out.size() < 40; pg++) {
+            String page = fetch(pg == 1 ? u.toString() : u.toString() + "&page=" + pg);
+            int before = out.size();
+            Matcher m = pat.matcher(page);
+            while (m.find() && out.size() < 40) {
+                String id = m.group(1);
+                String t = unescape(m.group(2)).trim();
+                if (t.isEmpty() || !seen.add(id)) continue;
+                Work w = new Work();
+                w.title = t; w.site = "カクヨム";
+                w.url = "https://kakuyomu.jp/works/" + id;
+                w.key = "kakuyomu:" + id;
+                out.add(w);
+            }
+            if (out.size() == before) break; // このページで新しい作品が無ければ止める
         }
         return out;
     }
@@ -2227,8 +2237,9 @@ public class MainActivity extends Activity {
             org.json.JSONArray ma = new org.json.JSONArray(mj);
             if (ma.length() > 1) {
                 org.json.JSONObject mo = ma.getJSONObject(1);
-                novel.story = mo.optString("story", "");
-                novel.tags = mo.optString("keyword", "");
+                // v2.42: API の JSON はエスケープを含むことがあるので unescape する
+                novel.story = unescape(mo.optString("story", ""));
+                novel.tags = unescape(mo.optString("keyword", ""));
                 novel.genre = narouGenreName(mo.optInt("genre", 0));
                 novel.serial = narouSerial(mo.optInt("novel_type", 0), mo.optInt("end", -1));
             }
@@ -2763,9 +2774,10 @@ public class MainActivity extends Activity {
             org.json.JSONArray arr = new org.json.JSONArray(json);
             if (arr.length() < 2) return null;
             org.json.JSONObject o = arr.getJSONObject(1);
-            w.title = o.optString("title", ""); w.author = o.optString("writer", "");
-            w.site = "なろう"; w.story = o.optString("story", "");
-            w.tags = o.optString("keyword", ""); w.genre = narouGenreName(o.optInt("genre", 0));
+            // v2.42: searchNarou と同様に unescape する
+            w.title = unescape(o.optString("title", "")); w.author = unescape(o.optString("writer", ""));
+            w.site = "なろう"; w.story = unescape(o.optString("story", ""));
+            w.tags = unescape(o.optString("keyword", "")); w.genre = narouGenreName(o.optInt("genre", 0));
             w.episodes = o.optInt("general_all_no", 0);
             w.serial = narouSerial(o.optInt("novel_type", 0), o.optInt("end", -1));
             return w;
@@ -2804,7 +2816,8 @@ public class MainActivity extends Activity {
         Matcher tm = Pattern.compile("\"tags?\":\\[([^\\]]*)\\]").matcher(page);
         if (tm.find()) {
             Matcher q = Pattern.compile("\"([^\"]+)\"").matcher(tm.group(1));
-            while (q.find()) tagSet.add(q.group(1));
+            // v2.42: タグにもエスケープが残る場合があるので unescape する
+            while (q.find()) tagSet.add(unescape(q.group(1)));
         }
         Matcher gm = Pattern.compile("\"genre\":\"([a-z_]+)\"").matcher(page);
         if (gm.find()) {
@@ -3105,12 +3118,15 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** v2.41: 指定した子行が上下とも完全に見えているか */
+    /** v2.41: 指定した子行が上下とも完全に見えているか
+        v2.42: 行の下端がリストの下端から dp(6) 以内の差なら、完全に見えているとして扱う
+        （あと数dpで収まる境界の行が、次ページの先頭にも重複して出るのを防ぐ。
+        pageScroll と pageSizeForLabel の両方がこの判定を使うので、両方に効く） */
     private boolean isRowFullyVisible(android.widget.ListView lv, int childIdx) {
         View c = lv.getChildAt(childIdx);
         if (c == null) return false;
         return c.getTop() >= lv.getListPaddingTop()
-            && c.getBottom() <= lv.getHeight() - lv.getListPaddingBottom();
+            && c.getBottom() <= lv.getHeight() - lv.getListPaddingBottom() + dp(6);
     }
 
     /** v2.41: いま完全に表示されている行数（部分的に見えている行は数えない）。
@@ -4042,7 +4058,17 @@ public class MainActivity extends Activity {
         帯と文字の中心がずれて文字の下部が欠けたため、内寄せ方式は廃止した。
         背景はこの中でのみ決める（呼び出し側で生成後に差し替えない。v2.37 の左端欠け対策で、
         strong 引数で太枠もここで選ぶ）。あわせて setSingleLine(true) で単一行として
-        測定させ、横幅測定を安定させる */
+        測定させ、横幅測定を安定させる
+        v2.42: さがす側（big でない方）だけ、見た目の帯22dpのままビューの高さを32dpにして
+        タップ範囲を広げた。背景は上下対称（上5dp・下5dp）の内寄せで帯をビューの中央に描く。
+        v2.38 の下部欠けは上3dp・下13dp の非対称内寄せが原因で、対称なら帯と文字の中心が
+        一致するため起きない。読書一覧の状態ピル（big・28dp）は従来どおり変更しない */
+    /** v2.42: 背景を上下対称（上5dp・下5dp）に内寄せする。帯（32−5−5=22dp）を
+        高さ32dp のビューの中央に描くため。帯の中心＝ビューの中心＝文字の中心になる */
+    private android.graphics.drawable.Drawable bandInset(android.graphics.drawable.Drawable d) {
+        return new android.graphics.drawable.InsetDrawable(d, 0, dp(5), 0, dp(5));
+    }
+
     private TextView flagPill(String text, boolean on) {
         return flagPill(text, on, false);
     }
@@ -4062,11 +4088,14 @@ public class MainActivity extends Activity {
         b.setGravity(android.view.Gravity.CENTER);
         b.setClickable(true);
         b.setSingleLine(true);
-        if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
-        else if (strong) { b.setBackground(pillOutline(cBorderStrong())); b.setTextColor(cText()); }
-        else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
+        android.graphics.drawable.Drawable bg;
+        if (on) { bg = pillBg(cPrimary()); b.setTextColor(0xFFFFFFFF); }
+        else if (strong) { bg = pillOutline(cBorderStrong()); b.setTextColor(cText()); }
+        else { bg = pillOutline(cBorderBtn()); b.setTextColor(cText()); }
+        // v2.42: さがす側（big でない方）は帯22dpのまま高さ32dp＋対称内寄せでタップ範囲を広げる
+        b.setBackground(big ? bg : bandInset(bg));
         b.setPadding(dp(10), 0, dp(10), 0);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, big ? dp(28) : dp(22));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, big ? dp(28) : dp(32));
         p.rightMargin = dp(4);
         b.setLayoutParams(p);
         return b;
@@ -4097,8 +4126,14 @@ public class MainActivity extends Activity {
     /** v2.3: アニメピル（付け外しのトグル。状態ピルより一段弱い見た目にする:
         OFFは細いグレー枠＋グレー文字、ONはプライマリ塗り）。v2.36で TextView 化（flagPill と同じ作り）。
         v2.40: 小ピル22dp化し内寄せを廃止。v2.39 の center 変種（読書一覧用の帯の中心合わせ）も、
-        ビュー自体の高さ＝見た目の高さにしたことで不要になり廃止（背景は必ずこの中で決める） */
+        ビュー自体の高さ＝見た目の高さにしたことで不要になり廃止（背景は必ずこの中で決める）
+        v2.42: さがす側だけ wide 変種（帯22dpのまま高さ32dp＋対称内寄せ）でタップ範囲を広げる。
+        読書一覧側は従来どおり高さ22dp（背景は必ずこの中で決める） */
     private TextView animePill(boolean on) {
+        return animePill(on, false);
+    }
+
+    private TextView animePill(boolean on, boolean wide) {
         TextView b = new TextView(this);
         b.setText("アニメ");
         b.setTextSize(12);
@@ -4106,17 +4141,21 @@ public class MainActivity extends Activity {
         b.setTextColor(cText());
         b.setGravity(android.view.Gravity.CENTER);
         b.setClickable(true);
-        if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
-        else { b.setBackground(roundBg(cCard(), cBorderBtn(), 1, 999)); b.setTextColor(cSub()); }
+        android.graphics.drawable.Drawable bg;
+        if (on) { bg = pillBg(cPrimary()); b.setTextColor(0xFFFFFFFF); }
+        else { bg = roundBg(cCard(), cBorderBtn(), 1, 999); b.setTextColor(cSub()); }
+        b.setBackground(wide ? bandInset(bg) : bg);
         b.setPadding(dp(10), 0, dp(10), 0);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(22));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, wide ? dp(32) : dp(22));
         p.rightMargin = dp(2);
         b.setLayoutParams(p);
         return b;
     }
 
     /** v2.3: 押して決める系の四角ボタン（角丸約4dp）: 「✓ 既読」「✕ 除外」。
-        v2.36で TextView 化（flagPill と同じ作り）。v2.40: 小ピル22dp化し内寄せを廃止 */
+        v2.36で TextView 化（flagPill と同じ作り）。v2.40: 小ピル22dp化し内寄せを廃止
+        v2.42: さがす行専用（WorkAdapter でのみ使用）なので、帯22dpのまま高さ32dp＋
+        対称内寄せにしてタップ範囲を広げる（背景は必ずこの中で決める） */
     private TextView actionRect(String text) {
         TextView b = new TextView(this);
         b.setText(text);
@@ -4125,9 +4164,9 @@ public class MainActivity extends Activity {
         b.setTextColor(cText());
         b.setGravity(android.view.Gravity.CENTER);
         b.setClickable(true);
-        b.setBackground(roundBg(cCard(), cBorderStrong(), 2, 4));
+        b.setBackground(bandInset(roundBg(cCard(), cBorderStrong(), 2, 4)));
         b.setPadding(dp(10), 0, dp(10), 0);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(22));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(32));
         p.rightMargin = dp(4);
         b.setLayoutParams(p);
         return b;
@@ -4939,6 +4978,7 @@ public class MainActivity extends Activity {
     /** フィルタチップ（読書一覧の状態／カテゴリ、設定の除外カテゴリで共用）。
         v2.37 で TextView 化（Button の最小高さに縛られない）。
         v2.40: 小ピル22dpに合わせ、ビュー自体の高さ＝見た目の高さにし、背景の内寄せを廃止した。
+        v2.42: 中ピル28dpに変更（共用先の設定の除外カテゴリチップも同じ高さになる）。
         見た目（選択=プライマリ塗り／非選択=枠のみ）は styleToggleBtn と同じ */
     private TextView filterChip(String text, boolean sel) {
         TextView b = new TextView(this);
@@ -4952,7 +4992,7 @@ public class MainActivity extends Activity {
         if (sel) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
         else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
         b.setPadding(dp(10), 0, dp(10), 0);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(22));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(28));
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
         return b;
