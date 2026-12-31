@@ -73,6 +73,8 @@ public class MainActivity extends Activity {
     private static final String[] STATUS_KAKU = {"", "completed", "running"};
     // ---- v4.0: おすすめ・履歴・AI ----
     private int recStatusIdx = 0;
+    private int recSortIdx = 0; // v2.51: おすすめの並び順（0=おすすめ順 1=人気順）
+    private TextView[] recSortBtns; // v2.51: 並び替えトグルのボタン（表示の追随用）
     private volatile boolean recRunning = false;
     private WorkAdapter recAdapter;
     private ListView recListView, histListView;
@@ -90,6 +92,8 @@ public class MainActivity extends Activity {
     private Work dlCurrent = null; // 処理中の作品
     private Work dlTarget = null;  // 「選択中」のダウンロード対象（showDownloadTarget で控える）
     private TextView queueInfo = null; // ダウンロード欄のキュー状態表示
+    private LinearLayout queueListBox = null; // v2.51: キューの中身の一覧
+    private TextView queueCurrentRow = null;   // v2.51: 一覧の「処理中」行（プログレス表示用）
     private int dlProgCur = 0, dlProgTotal = 0; // 処理中作品の話数プログレス
     private final List<Work> recWorks = new ArrayList<>();
     private TextView recInfo, recProfileView, aiProfileView, recStatus;
@@ -357,6 +361,8 @@ public class MainActivity extends Activity {
         String title = "", author = "", site = "", url = "", key = "";
         String tags = "", genre = "", story = "";
         int episodes = 0, score = 0, aiScore = -1;
+        int favCnt = 0; // v2.51: なろうのブックマーク数（人気順用。カクヨム・不明は0）
+        int popSeq = 0; // v2.51: おすすめ候補を取得した順番（カクヨムの人気順を保つため）
         String reason = "";
         boolean fav = false;
         // v2.2: 読書一覧の状態（0未読 1予定 2読書中 3既読 4中断 5対象外）・アニメ視聴・一覧カテゴリ・既読経験
@@ -1210,6 +1216,7 @@ public class MainActivity extends Activity {
         resultView.setAdapter(resultAdapter);
         styleList(resultView);
         framedScroll(resultView);
+        lockListScroll(resultView); // v2.51: 指スクロール禁止（移動はページ送りだけ）
         root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(360)));
         root.addView(pageButtons(resultView));
 
@@ -1248,6 +1255,15 @@ public class MainActivity extends Activity {
         queueInfo.setLayoutParams(lp(6, 4));
         queueInfo.setVisibility(View.GONE);
         root.addView(queueInfo);
+
+        // v2.51: キューの中身の一覧（処理中＋待ちを順番に表示。待ちは1件ずつ取り消せる）
+        queueListBox = new LinearLayout(this);
+        queueListBox.setOrientation(LinearLayout.VERTICAL);
+        queueListBox.setBackground(cardBg());
+        queueListBox.setPadding(dp(10), dp(4), dp(10), dp(4));
+        queueListBox.setLayoutParams(lp(6, 4));
+        queueListBox.setVisibility(View.GONE);
+        root.addView(queueListBox);
 
         cancelBtn = new Button(this);
         cancelBtn.setText("ダウンロード中止");
@@ -1756,7 +1772,7 @@ public class MainActivity extends Activity {
             dlProgress.setMax(Math.max(total, 1));
             dlProgress.setProgress(cur);
         });
-        if (dlCurrent != null) updateQueueInfo();
+        if (dlCurrent != null) updateQueueProgress();
     }
 
     private void hideProgress() {
@@ -1810,29 +1826,101 @@ public class MainActivity extends Activity {
         startQueueIfNeeded();
     }
 
-    /** v2.5: キューの状態表示（処理中: タイトル（n/全話）／待ち: N件）を更新する */
-    private void updateQueueInfo() {
-        runOnUiThread(() -> {
-            if (queueInfo == null) return;
-            int waiting;
-            synchronized (dlQueue) { waiting = dlQueue.size(); }
-            if (dlCurrent == null && waiting == 0) {
-                queueInfo.setVisibility(View.GONE);
-                return;
-            }
+    /** v2.51: 「処理中: タイトル（n/全話）」の文字 */
+    private String queueCurrentText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("処理中: ").append(dlLabel(dlCurrent));
+        if (dlProgTotal > 0)
+            sb.append("（").append(dlProgCur).append("/").append(dlProgTotal).append("話）");
+        return sb.toString();
+    }
+
+    /** v2.51: キューの文字表示（状態表示と、一覧の処理中行）だけを更新する。UIスレッドで呼ぶこと */
+    private void refreshQueueTexts() {
+        if (queueInfo == null) return;
+        int waiting;
+        synchronized (dlQueue) { waiting = dlQueue.size(); }
+        if (dlCurrent == null && waiting == 0) {
+            queueInfo.setVisibility(View.GONE);
+        } else {
             StringBuilder sb = new StringBuilder();
-            if (dlCurrent != null) {
-                sb.append("処理中: ").append(dlLabel(dlCurrent));
-                if (dlProgTotal > 0)
-                    sb.append("（").append(dlProgCur).append("/").append(dlProgTotal).append("話）");
-            }
+            if (dlCurrent != null) sb.append(queueCurrentText());
             if (waiting > 0) {
                 if (sb.length() > 0) sb.append("\n");
                 sb.append("待ち: ").append(waiting).append("件");
             }
             queueInfo.setText(sb.toString());
             queueInfo.setVisibility(View.VISIBLE);
+        }
+        if (queueCurrentRow != null && dlCurrent != null)
+            queueCurrentRow.setText(queueCurrentText());
+    }
+
+    /** v2.5: キューの状態表示（処理中: タイトル（n/全話）／待ち: N件）を更新する
+        v2.51: キューの中身の一覧も合わせて作り直す */
+    private void updateQueueInfo() {
+        runOnUiThread(() -> {
+            refreshQueueTexts();
+            rebuildQueueList();
         });
+    }
+
+    /** v2.51: 話数プログレスだけをキュー表示へ反映する（一覧は作り直さない） */
+    private void updateQueueProgress() {
+        runOnUiThread(() -> refreshQueueTexts());
+    }
+
+    /** v2.51: キューの中身の一覧を作り直す。UIスレッドで呼ぶこと。
+        先頭に処理中、続いて待ちを順番に並べ、待ちには1件ずつの取り消しを付ける。
+        キューが空なら一覧は出さない */
+    private void rebuildQueueList() {
+        if (queueListBox == null) return;
+        queueListBox.removeAllViews();
+        queueCurrentRow = null;
+        List<Work> waiting;
+        synchronized (dlQueue) { waiting = new ArrayList<>(dlQueue); }
+        if (dlCurrent == null && waiting.isEmpty()) {
+            queueListBox.setVisibility(View.GONE);
+            return;
+        }
+        queueListBox.setVisibility(View.VISIBLE);
+        if (dlCurrent != null) {
+            TextView row = new TextView(this);
+            row.setText(queueCurrentText());
+            row.setTextSize(15); row.setTextColor(cText());
+            row.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            row.setPadding(0, dp(4), 0, dp(4));
+            queueCurrentRow = row;
+            queueListBox.addView(row);
+        }
+        int n = 0;
+        for (Work w : waiting) {
+            n++;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText("待ち " + n + "　" + dlLabel(w));
+            t.setTextSize(15); t.setTextColor(cText());
+            t.setPadding(0, dp(4), 0, dp(4));
+            t.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(t);
+            TextView cancel = actionRect("✕ 取り消し");
+            final Work target = w;
+            cancel.setOnClickListener(v -> cancelQueueItem(target));
+            row.addView(cancel);
+            queueListBox.addView(row);
+        }
+    }
+
+    /** v2.51: 待ちの作品を1件だけキューから外す（処理中の作品は対象外。
+        止めるときは従来の全体「中止」ボタンを使う） */
+    private void cancelQueueItem(Work w) {
+        boolean removed;
+        synchronized (dlQueue) { removed = dlQueue.remove(w); }
+        if (!removed) return;
+        Toast.makeText(this, "キューから取り消しました: " + dlLabel(w), Toast.LENGTH_SHORT).show();
+        updateQueueInfo();
     }
 
     private void acquireWakeLock() {
@@ -2304,7 +2392,7 @@ public class MainActivity extends Activity {
         v2.42: 取得上限を lim=30 → lim=100 に増やした（差し引きは取得後に効く） */
     private List<Work> searchNarou(String kw, int oi, int gi, int si) throws Exception {
         String q = java.net.URLEncoder.encode(kw, "UTF-8");
-        StringBuilder u = new StringBuilder("https://api.syosetu.com/novelapi/api/?out=json&lim=100&of=t-n-w-s-k-g-ga-e-nt&word=").append(q);
+        StringBuilder u = new StringBuilder("https://api.syosetu.com/novelapi/api/?out=json&lim=100&of=t-n-w-s-k-g-ga-e-nt-f&word=").append(q);
         if (!ORDER_NAROU[oi].isEmpty()) u.append("&order=").append(ORDER_NAROU[oi]);
         if (!GENRE_NAROU[gi].isEmpty()) u.append("&").append(GENRE_NAROU[gi]);
         if (!STATUS_NAROU[si].isEmpty()) u.append("&type=").append(STATUS_NAROU[si]);
@@ -2325,6 +2413,8 @@ public class MainActivity extends Activity {
             w.tags = unescape(o.optString("keyword", ""));
             w.genre = narouGenreName(o.optInt("genre", 0));
             w.episodes = o.optInt("general_all_no", 0);
+            // v2.51: ブックマーク数（人気順の並べ替え用。表示には使わない）
+            w.favCnt = o.optInt("favnovelcnt", o.optInt("fav_novel_cnt", 0));
             w.serial = narouSerial(o.optInt("novel_type", 0), o.optInt("end", -1));
             if (ncode.isEmpty()) continue;
             out.add(w);
@@ -3210,6 +3300,14 @@ public class MainActivity extends Activity {
         lv.setScrollbarFadingEnabled(false);
     }
 
+    /** v2.51: さがすの枠内リスト（検索結果・おすすめ）専用。指のスワイプでは
+        スクロールさせず、移動はページ送りボタンだけにする。ACTION_MOVE だけを
+        消費するので、行内のピルやボタンのタップ・長押しは従来どおり効く */
+    private void lockListScroll(android.widget.ListView lv) {
+        lv.setOnTouchListener((v, e) ->
+            e.getAction() == android.view.MotionEvent.ACTION_MOVE);
+    }
+
     /** 枠内リスト用のページ送りボタン（▲前へ／▼次へ）。電子ペーパー向けに即時ジャンプする。
         v2.33: ボタンの間に「現在ページ / 総ページ数」を表示する（0件のときは出さない） */
     private LinearLayout pageButtons(final android.widget.ListView lv) {
@@ -3505,6 +3603,15 @@ public class MainActivity extends Activity {
         lv.setAdapter(recAdapter);
         styleList(lv);
         framedScroll(lv);
+        lockListScroll(lv); // v2.51: 指スクロール禁止（移動はページ送りだけ）
+        // v2.51: おすすめの並び替え（おすすめ順／人気順）
+        LinearLayout recSortRow = new LinearLayout(this);
+        recSortRow.setOrientation(LinearLayout.HORIZONTAL);
+        recSortRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        recSortRow.setLayoutParams(lp(0, 4));
+        recSortRow.addView(sideLabel("並び順"));
+        recSortRow.addView(recSortToggle(), new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(recSortRow);
         root.addView(label("おすすめ一覧（長押しで書籍情報）"));
         root.addView(lv, new LinearLayout.LayoutParams(-1, dp(430)));
         root.addView(pageButtons(lv));
@@ -3648,11 +3755,15 @@ public class MainActivity extends Activity {
                 w.genre = o.optString("genre"); w.story = o.optString("story");
                 w.episodes = o.optInt("episodes"); w.score = o.optInt("score");
                 w.serial = o.optInt("serial", 0);
+                // v2.51: ブックマーク数と取得順（古いキャッシュには無いので 0／並び順で補う）
+                w.favCnt = o.optInt("fav", 0);
+                w.popSeq = o.optInt("pop", i);
                 w.reason = o.optString("reason");
                 recWorks.add(w);
                 java.util.Set<String> fk = favKeys();
                 for (Work x : recWorks) x.fav = fk.contains(x.key);
             }
+            applyRecSort(); // v2.51: 選択中の並び順を適用
             recAdapter.notifyDataSetChanged();
             snapListHeight(recListView, 4);
             long last = prefs().getLong("recCacheTime", 0);
@@ -3671,11 +3782,108 @@ public class MainActivity extends Activity {
                 o.put("genre", w.genre); o.put("story", w.story);
                 o.put("episodes", w.episodes); o.put("score", w.score); o.put("reason", w.reason);
                 o.put("serial", w.serial);
+                o.put("fav", w.favCnt); o.put("pop", w.popSeq); // v2.51
                 a.put(o);
             }
             prefs().edit().putString("recCache", a.toString())
                 .putLong("recCacheTime", System.currentTimeMillis()).apply();
         } catch (Exception ignored) {}
+    }
+
+    /** v2.51: おすすめの並び替えトグル（おすすめ順／人気順）。
+        切替ピルと同じ作り（TextView・高さ28dp）で、選択は保存して次回も維持する */
+    private LinearLayout recSortToggle() {
+        String[] labels = {"おすすめ順", "人気順"};
+        recSortIdx = prefs().getInt("recSort", 0);
+        if (recSortIdx < 0 || recSortIdx > 1) recSortIdx = 0;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] btns = new TextView[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            TextView b = new TextView(this);
+            b.setText(labels[i]);
+            b.setTextSize(14);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            b.setGravity(android.view.Gravity.CENTER);
+            b.setClickable(true);
+            b.setSingleLine(true);
+            b.setPadding(dp(10), dp(2), dp(10), dp(2));
+            b.setMinHeight(dp(28));
+            final int idx = i;
+            b.setOnClickListener(v -> {
+                if (recSortIdx == idx) return;
+                setRecSort(idx);
+                applyRecSort();
+                recAdapter.notifyDataSetChanged();
+                if (recListView != null) {
+                    recListView.setSelection(0);
+                    updatePageLabel(recListView);
+                }
+            });
+            btns[i] = b;
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(28), 1);
+            if (i > 0) p.leftMargin = dp(4);
+            if (i < labels.length - 1) p.rightMargin = dp(4);
+            row.addView(b, p);
+        }
+        recSortBtns = btns;
+        refreshRecSortBtns();
+        return row;
+    }
+
+    /** v2.51: おすすめの並び順を切り替えて保存する */
+    private void setRecSort(int idx) {
+        recSortIdx = idx;
+        prefs().edit().putInt("recSort", idx).apply();
+        refreshRecSortBtns();
+    }
+
+    private void refreshRecSortBtns() {
+        if (recSortBtns == null) return;
+        for (int j = 0; j < recSortBtns.length; j++)
+            styleToggleBtn(recSortBtns[j], j == recSortIdx);
+    }
+
+    /** v2.51: おすすめ一覧を選択中の並び順に並べ替える。
+        おすすめ順: 従来のスコア順。AI並べ替えの結果がある場合はそちらを優先する（従来の動き）。
+        人気順: サイトごとに人気の相対順位をそろえて混ぜる。なろうはブックマーク数、
+        カクヨムは候補を取得した順番（サイトの人気順＝order=popular で取得している）が
+        そのサイト内での人気順。各サイト内で「上位から何割の位置か」（0.0〜1.0）を出し、
+        その小さい順に全体を並べるので、どちらのサイト内でも人気の順番は崩れない */
+    private void applyRecSort() {
+        if (recWorks.size() < 2) return;
+        if (recSortIdx == 1) {
+            java.util.Map<String, List<Work>> bySite = new java.util.LinkedHashMap<>();
+            for (Work w : recWorks)
+                bySite.computeIfAbsent(w.site, k -> new ArrayList<>()).add(w);
+            final java.util.Map<Work, Double> pct = new java.util.IdentityHashMap<>();
+            for (List<Work> group : bySite.values()) {
+                List<Work> sorted = new ArrayList<>(group);
+                if (!sorted.isEmpty() && "なろう".equals(sorted.get(0).site)) {
+                    sorted.sort((a, b) -> Integer.compare(b.favCnt, a.favCnt));
+                } else {
+                    sorted.sort((a, b) -> Integer.compare(a.popSeq, b.popSeq));
+                }
+                for (int i = 0; i < sorted.size(); i++)
+                    pct.put(sorted.get(i), sorted.size() <= 1 ? 0.0 : (double) i / (sorted.size() - 1));
+            }
+            recWorks.sort((a, b) -> {
+                int c = Double.compare(pct.getOrDefault(a, 0.0), pct.getOrDefault(b, 0.0));
+                if (c != 0) return c;
+                if (a.score != b.score) return Integer.compare(b.score, a.score);
+                return Integer.compare(b.episodes, a.episodes);
+            });
+        } else {
+            boolean hasAi = false;
+            for (Work w : recWorks) if (w.aiScore >= 0) { hasAi = true; break; }
+            if (hasAi) {
+                recWorks.sort((a, b) -> Integer.compare(b.aiScore, a.aiScore));
+            } else {
+                recWorks.sort((a, b) -> a.score != b.score
+                    ? Integer.compare(b.score, a.score)
+                    : Integer.compare(b.episodes, a.episodes));
+            }
+        }
     }
 
     /** おすすめ候補を集めてスコア順に並べる（ハイブリッド更新の本体） */
@@ -3775,7 +3983,9 @@ public class MainActivity extends Activity {
                 }
                 java.util.Set<String> ex = excludedTags();
                 List<Work> list = new ArrayList<>();
+                int popSeq = 0; // v2.51: 候補を取得した順番（カクヨムの人気順の基準）
                 for (Work w : cand.values()) {
+                    w.popSeq = popSeq++;
                     if (isNgExcluded(w)) continue; // v2.2: 除外カテゴリ
                     int sc = scores.getOrDefault(w.key, 0);
                     for (String t : w.tags.trim().split("[\\s　]+")) {
@@ -3806,6 +4016,7 @@ public class MainActivity extends Activity {
                 final List<Work> fin = list;
                 runOnUiThread(() -> {
                     recWorks.clear(); recWorks.addAll(fin);
+                    applyRecSort(); // v2.51: 選択中の並び順（おすすめ順／人気順）を適用
                     recAdapter.notifyDataSetChanged();
                     snapListHeight(recListView, 4);
                     saveRecCache();
@@ -4265,7 +4476,12 @@ public class MainActivity extends Activity {
                     w.aiScore = o.optInt("score", 0);
                     w.reason = "AI: " + o.optString("reason", "") + "（適合度" + w.aiScore + "）";
                 }
-                recWorks.sort((a, b) -> Integer.compare(b.aiScore, a.aiScore));
+                // v2.51: AIの結果は「おすすめ順」として優先する（従来の動き）。
+                // 並び替えの選択もおすすめ順へ戻してから並べ替える
+                recSortIdx = 0;
+                prefs().edit().putInt("recSort", 0).apply();
+                runOnUiThread(() -> refreshRecSortBtns());
+                applyRecSort();
                 runOnUiThread(() -> {
                     recAdapter.notifyDataSetChanged();
                     snapListHeight(recListView, 4);
