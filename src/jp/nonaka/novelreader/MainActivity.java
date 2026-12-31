@@ -351,11 +351,12 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.VERTICAL);
             row.setBackgroundColor(searchList && pos == selectedResult ? cSelRow() : cCard());
             row.setPadding(dp(10), dp(8), dp(12), dp(8));
-            // 行の高さは必ず4行分にそろえる（タイトル最大2行＋作者1行＋理由1行）
+            // v2.33: タイトルは1行に固定（長い場合は…で省略）。行の高さは必ず3行分にそろえる
+            // （タイトル1行＋作者1行＋理由1行）。行高がそろうことでページ送りも安定する
             TextView tv = new TextView(MainActivity.this);
             tv.setText(w.title);
             tv.setTextColor(cText()); tv.setTextSize(15);
-            tv.setMinLines(2); tv.setMaxLines(2);
+            tv.setMinLines(1); tv.setMaxLines(1);
             tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
             TextView av = new TextView(MainActivity.this);
@@ -388,7 +389,7 @@ public class MainActivity extends Activity {
             flags.setOrientation(LinearLayout.HORIZONTAL);
             flags.setGravity(android.view.Gravity.BOTTOM);
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
-            flp.topMargin = dp(4);
+            flp.topMargin = dp(2);
             flags.setLayoutParams(flp);
             final WorkAdapter self = this;
             Button stPill = findStatusPill(w);
@@ -950,7 +951,7 @@ public class MainActivity extends Activity {
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(ttl);
                 tv.setTextColor(cText()); tv.setTextSize(16);
-                tv.setMinLines(2); tv.setMaxLines(2);
+                tv.setMinLines(1); tv.setMaxLines(1);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 row.addView(tv);
                 TextView av = new TextView(MainActivity.this);
@@ -967,7 +968,7 @@ public class MainActivity extends Activity {
                     bottom.setOrientation(LinearLayout.HORIZONTAL);
                     bottom.setGravity(android.view.Gravity.BOTTOM);
                     LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-1, -2);
-                    blp2.topMargin = dp(4);
+                    blp2.topMargin = dp(2);
                     bottom.setLayoutParams(blp2);
                     View bSpacer = new View(MainActivity.this);
                     bottom.addView(bSpacer, new LinearLayout.LayoutParams(0, 1, 1));
@@ -2892,10 +2893,12 @@ public class MainActivity extends Activity {
         lv.setScrollbarFadingEnabled(false);
     }
 
-    /** 枠内リスト用のページ送りボタン（▲前へ／▼次へ）。電子ペーパー向けに即時ジャンプする */
+    /** 枠内リスト用のページ送りボタン（▲前へ／▼次へ）。電子ペーパー向けに即時ジャンプする。
+        v2.33: ボタンの間に「現在ページ / 総ページ数」を表示する（0件のときは出さない） */
     private LinearLayout pageButtons(final android.widget.ListView lv) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setLayoutParams(lp(4, 8));
         Button prev = new Button(this);
         prev.setText("▲ 前へ");
@@ -2909,21 +2912,77 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
             p.leftMargin = dp(3); p.rightMargin = dp(3);
             b.setLayoutParams(p);
-            row.addView(b);
         }
+        row.addView(prev);
+        final TextView pageLabel = new TextView(this);
+        pageLabel.setTextSize(14);
+        pageLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        pageLabel.setTextColor(cText());
+        pageLabel.setGravity(android.view.Gravity.CENTER);
+        pageLabel.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-2, -2);
+        llp.leftMargin = dp(6); llp.rightMargin = dp(6);
+        pageLabel.setLayoutParams(llp);
+        row.addView(pageLabel);
+        row.addView(next);
+        lv.setTag(pageLabel);
+        // ページ移動・スクロール・データ増減に連動してページ表示を更新する
+        lv.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            public void onScrollStateChanged(android.widget.AbsListView view, int state) {}
+            public void onScroll(android.widget.AbsListView view, int first, int visible, int total) {
+                updatePageLabel(lv);
+            }
+        });
+        android.widget.ListAdapter ad = lv.getAdapter();
+        if (ad != null) ad.registerDataSetObserver(new android.database.DataSetObserver() {
+            @Override public void onChanged() { lv.post(() -> updatePageLabel(lv)); }
+            @Override public void onInvalidated() { lv.post(() -> updatePageLabel(lv)); }
+        });
         prev.setOnClickListener(v -> pageScroll(lv, -1));
         next.setOnClickListener(v -> pageScroll(lv, 1));
+        lv.post(() -> updatePageLabel(lv));
         return row;
+    }
+
+    /** v2.33: 1ページ分の件数。行の高さがそろっている前提で、リストの表示高さから求める
+        （最終ページで見えている件数が少なくても値は変わらない） */
+    private int pageSizeOf(android.widget.ListView lv) {
+        if (lv.getChildCount() == 0) return 1;
+        View c = lv.getChildAt(0);
+        int rowH = c.getHeight() + lv.getDividerHeight();
+        if (rowH <= 0) return 1;
+        int avail = lv.getHeight() - lv.getListPaddingTop() - lv.getListPaddingBottom()
+            + lv.getDividerHeight();
+        return Math.max(1, avail / rowH);
+    }
+
+    /** v2.33: ページ表示「現在 / 総ページ数」を更新する。0件のときは表示しない */
+    private void updatePageLabel(android.widget.ListView lv) {
+        Object tag = lv.getTag();
+        if (!(tag instanceof TextView)) return;
+        TextView label = (TextView) tag;
+        int count = lv.getCount();
+        if (count == 0) { label.setVisibility(View.INVISIBLE); return; }
+        int page = pageSizeOf(lv);
+        int total = (count + page - 1) / page;
+        int cur = lv.getFirstVisiblePosition() / page + 1;
+        if (cur < 1) cur = 1;
+        if (cur > total) cur = total;
+        label.setText(cur + " / " + total);
+        label.setVisibility(View.VISIBLE);
     }
 
     private void pageScroll(android.widget.ListView lv, int dir) {
         int count = lv.getCount();
         if (count == 0) return;
+        // v2.33: 「いま見えている件数」を基準に進める。従来は last-first で完全表示の
+        // 件数より1件少なく、ページごとに同じ作品が重なって位置がずれていた。
+        // 移動先は setSelectionFromTop でリストの先頭にそろえる
         int first = lv.getFirstVisiblePosition();
-        int last = lv.getLastVisiblePosition();
-        int page = Math.max(1, last - first);
+        int page = pageSizeOf(lv);
         int target = dir > 0 ? Math.min(count - 1, first + page) : Math.max(0, first - page);
-        lv.setSelection(target);
+        lv.setSelectionFromTop(target, lv.getListPaddingTop());
+        lv.post(() -> updatePageLabel(lv));
     }
 
     /** ListViewを全行分の高さに広げる（外側のScrollViewと競合させない） */
@@ -3778,7 +3837,7 @@ public class MainActivity extends Activity {
     // ================= v4.1 履歴タブ・設定タブ =================
 
     /** 小さなピル型トグル（フラグ行用。ON=プライマリ塗り／OFF=枠のみ）。v2.3で一回り小さくし、
-        v2.32で高さを下げた（上下パディング約半分・最小高 dp(36)→dp(28)。全画面共通） */
+        v2.32で高さを下げ、v2.33でさらに下げた（最小高 dp(28)→dp(24)、上下パディングも詰めた。全画面共通） */
     private Button flagPill(String text, boolean on) {
         Button b = new Button(this);
         b.setText(text);
@@ -3787,8 +3846,8 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
         else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(28));
-        b.setPadding(dp(10), dp(1), dp(10), dp(1));
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(24));
+        b.setPadding(dp(10), dp(0), dp(10), dp(0));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
@@ -3824,8 +3883,8 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
         else { b.setBackground(roundBg(cCard(), cBorderBtn(), 1, 999)); b.setTextColor(cSub()); }
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(28));
-        b.setPadding(dp(10), dp(1), dp(10), dp(1));
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(24));
+        b.setPadding(dp(10), dp(0), dp(10), dp(0));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(2);
         b.setLayoutParams(p);
@@ -3841,8 +3900,8 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setBackground(roundBg(cCard(), cBorderStrong(), 2, 4));
         b.setTextColor(cText());
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(28));
-        b.setPadding(dp(10), dp(1), dp(10), dp(1));
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(24));
+        b.setPadding(dp(10), dp(0), dp(10), dp(0));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
@@ -4165,7 +4224,7 @@ public class MainActivity extends Activity {
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(w.title);
                 tv.setTextColor(cText()); tv.setTextSize(16);
-                tv.setMinLines(2); tv.setMaxLines(2);
+                tv.setMinLines(1); tv.setMaxLines(1);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 // v2.3: タイトル行（右端に新着話数バッジ）
                 LinearLayout titleRow = new LinearLayout(MainActivity.this);
@@ -4218,7 +4277,7 @@ public class MainActivity extends Activity {
                 flags.setOrientation(LinearLayout.HORIZONTAL);
                 flags.setGravity(android.view.Gravity.BOTTOM);
                 LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
-                flp.topMargin = dp(4);
+                flp.topMargin = dp(2);
                 flags.setLayoutParams(flp);
                 Button stPill = statusPill(w);
                 stPill.setTextSize(13);
@@ -4629,8 +4688,8 @@ public class MainActivity extends Activity {
         b.setTextSize(13);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        b.setMinHeight(dp(32));
-        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        b.setMinHeight(dp(28));
+        b.setPadding(dp(10), dp(1), dp(10), dp(1));
         styleToggleBtn(b, sel);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
