@@ -188,13 +188,17 @@ public class MainActivity extends Activity {
         String[] labels = {"指定なし", "完結のみ", "連載中のみ"};
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        final Button[] btns = new Button[3];
+        // v2.38: 切替ピルを TextView 化（見た目の帯 約28dp、ビューの高さ36dpは維持）
+        final TextView[] btns = new TextView[3];
         for (int i = 0; i < 3; i++) {
-            Button b = new Button(this);
+            TextView b = new TextView(this);
             b.setText(labels[i]);
             b.setTextSize(14);
             b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            b.setAllCaps(false);
+            b.setGravity(android.view.Gravity.CENTER);
+            b.setClickable(true);
+            b.setSingleLine(true);
+            b.setPadding(dp(10), dp(2), dp(10), dp(2));
             b.setMinHeight(dp(36));
             final int idx = i;
             b.setOnClickListener(v -> {
@@ -218,13 +222,17 @@ public class MainActivity extends Activity {
     private LinearLayout segmentedToggle(String[] labels, java.util.function.IntConsumer onChange) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        final Button[] btns = new Button[labels.length];
+        // v2.38: 切替ピルを TextView 化（見た目の帯 約28dp、ビューの高さ36dpは維持）
+        final TextView[] btns = new TextView[labels.length];
         for (int i = 0; i < labels.length; i++) {
-            Button b = new Button(this);
+            TextView b = new TextView(this);
             b.setText(labels[i]);
             b.setTextSize(14);
             b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            b.setAllCaps(false);
+            b.setGravity(android.view.Gravity.CENTER);
+            b.setClickable(true);
+            b.setSingleLine(true);
+            b.setPadding(dp(10), dp(2), dp(10), dp(2));
             b.setMinHeight(dp(36));
             final int idx = i;
             b.setOnClickListener(v -> {
@@ -252,7 +260,8 @@ public class MainActivity extends Activity {
         String[] labels = {"指定なし", "ファンタジー", "恋愛", "SF", "文芸・ドラマ", "アクション", "ホラー", "ミステリー"};
         LinearLayout box2 = new LinearLayout(this);
         box2.setOrientation(LinearLayout.VERTICAL);
-        final Button[] btns = new Button[labels.length];
+        // v2.38: 切替ピルを TextView 化（見た目の帯 約28dp、ビューの高さ36dpは維持）
+        final TextView[] btns = new TextView[labels.length];
         LinearLayout row = null;
         for (int i = 0; i < labels.length; i++) {
             if (i % 3 == 0) {
@@ -261,11 +270,14 @@ public class MainActivity extends Activity {
                 row.setLayoutParams(lp(0, 4));
                 box2.addView(row);
             }
-            Button b = new Button(this);
+            TextView b = new TextView(this);
             b.setText(labels[i]);
             b.setTextSize(13);
             b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            b.setAllCaps(false);
+            b.setGravity(android.view.Gravity.CENTER);
+            b.setClickable(true);
+            b.setSingleLine(true);
+            b.setPadding(dp(10), dp(2), dp(10), dp(2));
             b.setMinHeight(dp(36));
             final int idx = i;
             b.setOnClickListener(v -> {
@@ -494,10 +506,11 @@ public class MainActivity extends Activity {
     private android.graphics.drawable.GradientDrawable pillOutline(int stroke) {
         return roundBg(cCard(), stroke, 2, 999);
     }
-    /** v2.36: 行ピル用。背景を上下8dp内寄せに描き、ビュー自体の高さ（36dp＝タップ範囲）は
-        保ったまま、見た目の帯だけを約20dpにする */
+    /** 行ピル用。ビュー自体の高さ（36dp＝タップ範囲）は保ったまま、見た目の帯だけを約20dpにする。
+        v2.36では上下8dpずつの内寄せだったが、v2.38で上3dp・下13dpに変えて帯を約5dp上へ寄せ、
+        作者行とピルの間の余白を詰めた */
     private android.graphics.drawable.Drawable touchBg(android.graphics.drawable.Drawable d) {
-        return touchBg(d, 8);
+        return new android.graphics.drawable.InsetDrawable(d, 0, dp(3), 0, dp(13));
     }
     /** v2.37: 内寄せ量を指定できる版（フィルタチップは高さ24dpに対し帯を約20dpにするため 2dp） */
     private android.graphics.drawable.Drawable touchBg(android.graphics.drawable.Drawable d, int insetDp) {
@@ -507,6 +520,12 @@ public class MainActivity extends Activity {
     private void styleToggleBtn(Button b, boolean sel) {
         if (sel) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
         else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
+    }
+    /** v2.38: トグルボタンの TextView 版（さがすの切替ピル用）。見た目は Button 版と同じにし、
+        背景を上下4dp内寄せにして見た目の帯を約28dpにする（ビューの高さ36dpは維持） */
+    private void styleToggleBtn(TextView b, boolean sel) {
+        if (sel) { b.setBackground(touchBg(pillBg(cPrimary()), 4)); b.setTextColor(0xFFFFFFFF); }
+        else { b.setBackground(touchBg(pillOutline(cBorderBtn()), 4)); b.setTextColor(cText()); }
     }
     /** プライマリボタン（塗り・ピル型） */
     private void stylePrimaryBtn(Button b) {
@@ -717,7 +736,11 @@ public class MainActivity extends Activity {
 
     private Button gridButton(String text, String sub) {
         Button btn = new Button(this);
-        btn.setText(text + "\n" + sub);
+        // v2.38: タイトル行だけ 24sp に拡大する（補足行は setTextSize(18) のまま）
+        android.text.SpannableString ss = new android.text.SpannableString(text + "\n" + sub);
+        ss.setSpan(new android.text.style.AbsoluteSizeSpan(24, true), 0, text.length(),
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        btn.setText(ss);
         btn.setBackground(cardBg());
         btn.setTextColor(cText());
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1258,22 +1281,22 @@ public class MainActivity extends Activity {
                 categoryBar.addView(chipRow);
             }
             col++;
-            Button chip = new Button(this);
+            TextView chip = new TextView(this);
             int n = counts == null ? 0 : counts.getOrDefault(cat, 0);
             chip.setText(cat + "（" + n + "）");
             boolean sel = cat.equals(selectedCategory);
-            styleToggleBtn(chip, sel);
+            // v2.38: カテゴリチップも TextView 化（高さ28dp、背景を上下2dp内寄せにして帯を約24dpに）
+            if (sel) { chip.setBackground(touchBg(pillBg(cPrimary()), 2)); chip.setTextColor(0xFFFFFFFF); }
+            else { chip.setBackground(touchBg(pillOutline(cBorderBtn()), 2)); chip.setTextColor(cText()); }
             chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            chip.setTextSize(15);
-            chip.setAllCaps(false);
-            chip.setMinHeight(dp(40));
-            chip.setPadding(dp(12), dp(5), dp(12), dp(5));
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
-            cp.rightMargin = dp(8);
-            chip.setLayoutParams(cp);
+            chip.setTextSize(14);
+            chip.setGravity(android.view.Gravity.CENTER);
+            chip.setClickable(true);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(12), dp(2), dp(12), dp(2));
             chip.setOnClickListener(v -> { selectedCategory = cat; refreshList(); });
             chip.setOnLongClickListener(v -> { showCategoryMenu(cat); return true; });
-            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, -2, 1);
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(0, dp(28), 1);
             wp.rightMargin = dp(6);
             chip.setLayoutParams(wp);
             chipRow.addView(chip);
@@ -1288,10 +1311,11 @@ public class MainActivity extends Activity {
         add.setText("＋ カテゴリ追加");
         styleOutlineBtn(add);
         add.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        add.setTextSize(16);
+        add.setTextSize(15);
         add.setAllCaps(false);
-        add.setMinHeight(dp(52));
-        add.setPadding(dp(16), dp(8), dp(16), dp(8));
+        // v2.38: チップの高さ（28dp）に合わせて追加ボタンも詰める
+        add.setMinHeight(dp(28));
+        add.setPadding(dp(16), dp(2), dp(16), dp(2));
         add.setOnClickListener(v -> showCategoryEditDialog(null));
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2);
         ap.topMargin = dp(6);
@@ -3856,8 +3880,18 @@ public class MainActivity extends Activity {
         return flagPill(text, on, false);
     }
 
+    /** v2.38: 読書一覧の状態ピル専用の内寄せ（上3dp・下9dp＝帯 約24dp。アイテム3の上寄せと両立） */
+    private android.graphics.drawable.Drawable touchBgBig(android.graphics.drawable.Drawable d) {
+        return new android.graphics.drawable.InsetDrawable(d, 0, dp(3), 0, dp(9));
+    }
+
     /** strong=true のときは未選択でも太枠（cBorderStrong）にする（状態ピルの未読／さがすの「選択」用） */
     private TextView flagPill(String text, boolean on, boolean strong) {
+        return flagPill(text, on, strong, false);
+    }
+
+    /** big=true のときは読書一覧の状態ピル用に帯を約24dpへ広げる（背景は必ずこの中で決める） */
+    private TextView flagPill(String text, boolean on, boolean strong, boolean big) {
         TextView b = new TextView(this);
         b.setText(text);
         b.setTextSize(12);
@@ -3866,9 +3900,9 @@ public class MainActivity extends Activity {
         b.setGravity(android.view.Gravity.CENTER);
         b.setClickable(true);
         b.setSingleLine(true);
-        if (on) { b.setBackground(touchBg(pillBg(cPrimary()))); b.setTextColor(0xFFFFFFFF); }
-        else if (strong) { b.setBackground(touchBg(pillOutline(cBorderStrong()))); b.setTextColor(cText()); }
-        else { b.setBackground(touchBg(pillOutline(cBorderBtn()))); b.setTextColor(cText()); }
+        if (on) { b.setBackground(big ? touchBgBig(pillBg(cPrimary())) : touchBg(pillBg(cPrimary()))); b.setTextColor(0xFFFFFFFF); }
+        else if (strong) { b.setBackground(big ? touchBgBig(pillOutline(cBorderStrong())) : touchBg(pillOutline(cBorderStrong()))); b.setTextColor(cText()); }
+        else { b.setBackground(big ? touchBgBig(pillOutline(cBorderBtn())) : touchBg(pillOutline(cBorderBtn()))); b.setTextColor(cText()); }
         b.setPadding(dp(10), dp(2), dp(10), dp(2));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(36));
         p.rightMargin = dp(4);
@@ -3880,6 +3914,11 @@ public class MainActivity extends Activity {
     private TextView statusPill(Work w) {
         // v2.37: 未読の太枠も flagPill 内で選ぶ（生成後に背景を差し替えない）
         return flagPill(statusLabel(w) + " ▽", w.status != 0, w.status == 0);
+    }
+
+    /** v2.38: 読書一覧専用の少し大きい状態ピル（帯 約24dp） */
+    private TextView statusPillBig(Work w) {
+        return flagPill(statusLabel(w) + " ▽", w.status != 0, w.status == 0, true);
     }
 
     /** v2.31: さがす行専用の状態ピル。読書一覧に未登録の作品は、まだ何も決まっていないので
@@ -4315,8 +4354,9 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
                 flp.topMargin = dp(2);
                 flags.setLayoutParams(flp);
-                TextView stPill = statusPill(w);
-                stPill.setTextSize(13);
+                // v2.38: 読書一覧の状態ピルは少し大きい版（帯 約24dp・文字 14sp）
+                TextView stPill = statusPillBig(w);
+                stPill.setTextSize(14);
                 stPill.setOnClickListener(v -> showStatusChooser(w, () -> refreshHistRow(w)));
                 flags.addView(stPill);
                 // 右側グループを右端へ押し出すためのスペーサー
