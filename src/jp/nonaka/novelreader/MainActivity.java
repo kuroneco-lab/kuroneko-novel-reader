@@ -392,11 +392,11 @@ public class MainActivity extends Activity {
             flp.topMargin = dp(2);
             flags.setLayoutParams(flp);
             final WorkAdapter self = this;
-            Button stPill = findStatusPill(w);
+            TextView stPill = findStatusPill(w);
             stPill.setOnClickListener(v -> showStatusChooser(w, () -> registerAndRemove(w, self)));
             flags.addView(stPill);
             // v2.3: 「✓ 既読」ボタン（1タップで既読として登録）
-            Button doneBtn = actionRect("✓ 既読");
+            TextView doneBtn = actionRect("✓ 既読");
             doneBtn.setOnClickListener(v -> {
                 setHistoryStatus(w, 3);
                 registerAndRemove(w, self);
@@ -404,7 +404,7 @@ public class MainActivity extends Activity {
             });
             flags.addView(doneBtn);
             // v2.3: 「✕ 除外」ボタン（1タップで対象外にして、次から表示しない）
-            Button ngBtn = actionRect("✕ 除外");
+            TextView ngBtn = actionRect("✕ 除外");
             ngBtn.setOnClickListener(v -> {
                 setHistoryStatus(w, 5);
                 registerAndRemove(w, self);
@@ -419,7 +419,7 @@ public class MainActivity extends Activity {
             LinearLayout side = new LinearLayout(MainActivity.this);
             side.setOrientation(LinearLayout.HORIZONTAL);
             side.setGravity(android.view.Gravity.BOTTOM);
-            Button anPill = animePill(w.anime);
+            TextView anPill = animePill(w.anime);
             anPill.setOnClickListener(v -> {
                 setHistoryAnime(w, !w.anime);
                 self.notifyDataSetChanged();
@@ -491,6 +491,11 @@ public class MainActivity extends Activity {
     /** ピル型の枠線背景（白地＋指定色の枠2dp） */
     private android.graphics.drawable.GradientDrawable pillOutline(int stroke) {
         return roundBg(cCard(), stroke, 2, 999);
+    }
+    /** v2.36: 行ピル用。背景を上下8dp内寄せに描き、ビュー自体の高さ（36dp＝タップ範囲）は
+        保ったまま、見た目の帯だけを約20dpにする */
+    private android.graphics.drawable.Drawable touchBg(android.graphics.drawable.Drawable d) {
+        return new android.graphics.drawable.InsetDrawable(d, 0, dp(8), 0, dp(8));
     }
     /** トグルボタン（選択=プライマリ塗り／非選択=白地＋枠）の見た目 */
     private void styleToggleBtn(Button b, boolean sel) {
@@ -3836,73 +3841,77 @@ public class MainActivity extends Activity {
 
     // ================= v4.1 履歴タブ・設定タブ =================
 
-    /** 小さなピル型トグル（フラグ行用。ON=プライマリ塗り／OFF=枠のみ）。v2.3で一回り小さくし、
-        v2.32で高さを下げ、v2.33でさらに下げた（最小高 dp(28)→dp(24)、上下パディングも詰めた。全画面共通） */
-    private Button flagPill(String text, boolean on) {
-        Button b = new Button(this);
+    /** 小さなピル型トグル（フラグ行用。ON=プライマリ塗り／OFF=枠のみ）。v2.3〜v2.35は Button で
+        高さを詰めてきたが最小高さ（24dp）に縛られたため、v2.36で TextView 化した。ビュー自体は
+        36dp の高さを保ってタップ範囲を維持し、背景は touchBg で内寄せにして帯を約20dpにしている */
+    private TextView flagPill(String text, boolean on) {
+        TextView b = new TextView(this);
         b.setText(text);
         b.setTextSize(12);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setAllCaps(false);
-        if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
-        else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(24));
-        b.setPadding(dp(10), dp(0), dp(10), dp(0));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        b.setTextColor(cText());
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setClickable(true);
+        if (on) { b.setBackground(touchBg(pillBg(cPrimary()))); b.setTextColor(0xFFFFFFFF); }
+        else { b.setBackground(touchBg(pillOutline(cBorderBtn()))); b.setTextColor(cText()); }
+        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(36));
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
         return b;
     }
 
     /** v2.3: 状態ピル（丸ピル＋「▽」。選ぶものなので太枠で示す。未読以外はプライマリ塗り） */
-    private Button statusPill(Work w) {
-        Button b = flagPill(statusLabel(w) + " ▽", w.status != 0);
-        if (w.status == 0) b.setBackground(pillOutline(cBorderStrong()));
+    private TextView statusPill(Work w) {
+        TextView b = flagPill(statusLabel(w) + " ▽", w.status != 0);
+        if (w.status == 0) b.setBackground(touchBg(pillOutline(cBorderStrong())));
         return b;
     }
 
     /** v2.31: さがす行専用の状態ピル。読書一覧に未登録の作品は、まだ何も決まっていないので
         「未読 ▽」ではなく「選択 ▽」と出す（見た目は未選択ピルと同じ白地＋太枠）。
         登録済みの作品は従来どおり現在の状態名を出す。読書一覧画面では使わない */
-    private Button findStatusPill(Work w) {
+    private TextView findStatusPill(Work w) {
         if (!historyKeys().contains(w.key)) {
-            Button b = flagPill("選択 ▽", false);
-            b.setBackground(pillOutline(cBorderStrong()));
+            TextView b = flagPill("選択 ▽", false);
+            b.setBackground(touchBg(pillOutline(cBorderStrong())));
             return b;
         }
         return statusPill(w);
     }
 
     /** v2.3: アニメピル（付け外しのトグル。状態ピルより一段弱い見た目にする:
-        OFFは細いグレー枠＋グレー文字、ONはプライマリ塗り） */
-    private Button animePill(boolean on) {
-        Button b = new Button(this);
+        OFFは細いグレー枠＋グレー文字、ONはプライマリ塗り）。v2.36で TextView 化（flagPill と同じ作り） */
+    private TextView animePill(boolean on) {
+        TextView b = new TextView(this);
         b.setText("アニメ");
         b.setTextSize(12);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setAllCaps(false);
-        if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
-        else { b.setBackground(roundBg(cCard(), cBorderBtn(), 1, 999)); b.setTextColor(cSub()); }
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(24));
-        b.setPadding(dp(10), dp(0), dp(10), dp(0));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        b.setTextColor(cText());
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setClickable(true);
+        if (on) { b.setBackground(touchBg(pillBg(cPrimary()))); b.setTextColor(0xFFFFFFFF); }
+        else { b.setBackground(touchBg(roundBg(cCard(), cBorderBtn(), 1, 999))); b.setTextColor(cSub()); }
+        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(36));
         p.rightMargin = dp(2);
         b.setLayoutParams(p);
         return b;
     }
 
-    /** v2.3: 押して決める系の四角ボタン（角丸約4dp）: 「✓ 既読」「✕ 除外」 */
-    private Button actionRect(String text) {
-        Button b = new Button(this);
+    /** v2.3: 押して決める系の四角ボタン（角丸約4dp）: 「✓ 既読」「✕ 除外」。
+        v2.36で TextView 化（flagPill と同じ作り） */
+    private TextView actionRect(String text) {
+        TextView b = new TextView(this);
         b.setText(text);
         b.setTextSize(12);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setAllCaps(false);
-        b.setBackground(roundBg(cCard(), cBorderStrong(), 2, 4));
         b.setTextColor(cText());
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(24));
-        b.setPadding(dp(10), dp(0), dp(10), dp(0));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setClickable(true);
+        b.setBackground(touchBg(roundBg(cCard(), cBorderStrong(), 2, 4)));
+        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(36));
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
         return b;
@@ -4293,7 +4302,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
                 flp.topMargin = dp(2);
                 flags.setLayoutParams(flp);
-                Button stPill = statusPill(w);
+                TextView stPill = statusPill(w);
                 stPill.setTextSize(13);
                 stPill.setOnClickListener(v -> showStatusChooser(w, () -> refreshHistRow(w)));
                 flags.addView(stPill);
@@ -4304,7 +4313,7 @@ public class MainActivity extends Activity {
                 side.setOrientation(LinearLayout.HORIZONTAL);
                 side.setGravity(android.view.Gravity.BOTTOM);
                 // アニメピルは★の左隣（トグル系を右側にまとめる）
-                Button anPill = animePill(w.anime);
+                TextView anPill = animePill(w.anime);
                 anPill.setTextSize(13);
                 anPill.setOnClickListener(v -> { setHistoryAnime(w, !w.anime); refreshHistRow(w); });
                 side.addView(anPill);
