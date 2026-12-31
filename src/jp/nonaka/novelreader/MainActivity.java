@@ -3032,7 +3032,10 @@ public class MainActivity extends Activity {
             styleOutlineBtn(b);
             b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             b.setTextSize(15); b.setAllCaps(false);
-            b.setMinHeight(dp(48));
+            // v2.43: ページ送りボタンは中ピル（28dp）にそろえる。縦パディングを
+            // 上下2dpに詰めて、15sp の文字が 28dp に収まって切れないようにする
+            b.setMinHeight(dp(28));
+            b.setPadding(b.getPaddingLeft(), dp(2), b.getPaddingRight(), dp(2));
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
             p.leftMargin = dp(3); p.rightMargin = dp(3);
             b.setLayoutParams(p);
@@ -3227,10 +3230,19 @@ public class MainActivity extends Activity {
 
     /** 枠つきリストの高さを「1行の高さ×表示行数」に合わせる（全行同高が前提。行の途中で切れないように） */
     private void snapListHeight(ListView lv, int maxRows) {
+        snapListHeight(lv, maxRows, 0);
+    }
+
+    /** v2.43: リストがまだレイアウトされていない（幅0）ときは推定幅で測らず、
+        レイアウト後に測り直す。おすすめリストはパネルが GONE→VISIBLE に切り替わった
+        直後に呼ばれるため、幅0のまま測ると初回表示で高さと描画が確定しなかった。
+        幅が取れている通常ケース（検索結果など）の動作は従来と変わらない */
+    private void snapListHeight(ListView lv, int maxRows, int retry) {
         android.widget.ListAdapter a = lv.getAdapter();
         if (a == null || a.getCount() == 0) return;
         lv.post(() -> {
             int w = lv.getWidth();
+            if (w <= 0 && retry < 10) { snapListHeight(lv, maxRows, retry + 1); return; }
             if (w <= 0) w = getResources().getDisplayMetrics().widthPixels - dp(36);
             int widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(
                 w, android.view.View.MeasureSpec.EXACTLY);
@@ -3317,6 +3329,7 @@ public class MainActivity extends Activity {
     private void onShowRecommend() {
         rebuildRecommendHeader();
         loadRecCache();
+        refreshRecList();
         long last = prefs().getLong("recCacheTime", 0);
         if (!recRunning && System.currentTimeMillis() - last > 24L * 3600 * 1000) {
             Profile p = buildProfile();
@@ -3351,7 +3364,11 @@ public class MainActivity extends Activity {
                     chip.setTextSize(13);
                     chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                     chip.setAllCaps(false);
-                    chip.setMinHeight(dp(48));
+                    // v2.43: 好みタグチップは中ピル（28dp）にそろえる。縦パディングも
+                    // 詰めて、13sp の文字が 28dp に収まるようにする
+                    chip.setMinHeight(dp(28));
+                    chip.setPadding(chip.getPaddingLeft(), dp(2),
+                        chip.getPaddingRight(), dp(2));
                     styleToggleBtn(chip, on);
                     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
                     cp.leftMargin = dp(2); cp.rightMargin = dp(2);
@@ -3404,6 +3421,22 @@ public class MainActivity extends Activity {
     }
 
     private void setRecStatus(String s) { runOnUiThread(() -> { if (recStatus != null) recStatus.setText(s); }); }
+
+    /** v2.43: おすすめ表示直後に、データ通知と高さ計算をレイアウト後にもう一度行う。
+        パネルが GONE→VISIBLE に切り替わった同じタイミングでデータを入れても、
+        リストの子行が初回レイアウトで描画されないことがあったため（外側をスクロール
+        すると現れる症状）。表示済みの状態で通知し直し、ページ表示も更新することで、
+        リストとページ送りボタンを最初から表示する */
+    private void refreshRecList() {
+        if (recListView == null || recAdapter == null) return;
+        recListView.post(() -> {
+            recAdapter.notifyDataSetChanged();
+            snapListHeight(recListView, 4);
+            recListView.requestLayout();
+            recListView.invalidate();
+            updatePageLabel(recListView);
+        });
+    }
 
     private void loadRecCache() {
         try {
