@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
     private volatile boolean recRunning = false;
     private WorkAdapter recAdapter;
     private ListView recListView, histListView;
+    /** v2.41: 読書一覧の再読み込み（reloadHistory）をまたいで保持するアンカー */
+    private ListAnchor pendingHistAnchor;
     private TextView topStats;
     private Button topLastBtn;
     private File topLastFile;
@@ -1942,8 +1944,10 @@ public class MainActivity extends Activity {
             .show();
     }
 
-    /** v2.2: 読書一覧の変更後に画面側を追随させる */
+    /** v2.2: 読書一覧の変更後に画面側を追随させる
+        v2.41: 再読み込みの前後でアンカーを保持し、見ていた場所が飛ばないようにする */
     private void afterListChange() {
+        pendingHistAnchor = captureAnchor(histListView, historyWorks);
         rebuildHistGenreBar();
         reloadHistory();
         rebuildRecommendHeader();
@@ -2676,11 +2680,40 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    /** v2.2: 読書一覧に登録して結果リストから外す。カクヨムはメタを後追い取得し、カテゴリも補う */
+    /** v2.41: WorkAdapter に対応する ListView（アンカー保持用） */
+    private ListView listViewOf(WorkAdapter ad) {
+        if (ad == resultAdapter) return resultView;
+        if (ad == recAdapter) return recListView;
+        return null;
+    }
+
+    /** v2.41: おすすめの保持分（prefs の recCache）から指定キーを除く。
+        loadRecCache は画面表示のたびに recWorks をキャッシュから復元するので、
+        リストから消しただけでは復活してしまう。取得日時の recCacheTime は
+        変えない（おすすめの自動更新の判定に影響させないため） */
+    private void removeFromRecCache(String key) {
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs().getString("recCache", "[]"));
+            org.json.JSONArray na = new org.json.JSONArray();
+            for (int i = 0; i < a.length(); i++)
+                if (!a.getJSONObject(i).optString("key").equals(key)) na.put(a.getJSONObject(i));
+            if (na.length() != a.length())
+                prefs().edit().putString("recCache", na.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    /** v2.2: 読書一覧に登録して結果リストから外す。カクヨムはメタを後追い取得し、カテゴリも補う
+        v2.41: 消える前後でアンカーを保持する。アダプタの items は保持リスト
+        （resultWorks／recWorks）本体と同一なので remove が保持分への反映になるが、
+        おすすめは別途 recCache にも残っているため、そちらからも除く */
     private void registerAndRemove(final Work w, final WorkAdapter ad) {
+        ListView lv = listViewOf(ad);
+        ListAnchor a = captureAnchor(lv, ad.items);
         addHistory(w, w.fav, "search");
         ad.items.remove(w);
         ad.notifyDataSetChanged();
+        if (ad == recAdapter) removeFromRecCache(w.key);
+        restoreAnchor(lv, a, ad.items);
         if (w.tags.isEmpty() && w.site.equals("カクヨム")) {
             new Thread(() -> {
                 try {
@@ -2697,11 +2730,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** ★／既読ボタン: 履歴に登録してリストから外す。カクヨムはメタを後追い取得 */
+    /** ★／既読ボタン: 履歴に登録してリストから外す。カクヨムはメタを後追い取得
+        v2.41: registerAndRemove と同じく、アンカー保持と recCache への反映を行う */
     private void onWorkAction(final Work w, final boolean fav, final WorkAdapter ad) {
+        ListView lv = listViewOf(ad);
+        ListAnchor a = captureAnchor(lv, ad.items);
         addHistory(w, fav, "search");
         ad.items.remove(w);
         ad.notifyDataSetChanged();
+        if (ad == recAdapter) removeFromRecCache(w.key);
+        restoreAnchor(lv, a, ad.items);
         Toast.makeText(this, fav ? "★お気に入りに登録しました" : "既読に登録しました", Toast.LENGTH_SHORT).show();
         if (w.tags.isEmpty() && w.site.equals("カクヨム")) {
             new Thread(() -> {
@@ -3017,26 +3055,101 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    /** v2.33: 1ページ分の件数。行の高さがそろっている前提で、リストの表示高さから求める
-        （最終ページで見えている件数が少なくても値は変わらない） */
-    private int pageSizeOf(android.widget.ListView lv) {
-        if (lv.getChildCount() == 0) return 1;
-        View c = lv.getChildAt(0);
-        int rowH = c.getHeight() + lv.getDividerHeight();
-        if (rowH <= 0) return 1;
-        int avail = lv.getHeight() - lv.getListPaddingTop() - lv.getListPaddingBottom()
-            + lv.getDividerHeight();
-        return Math.max(1, avail / rowH);
+    /** v2.41: リスト操作のアンカー（先頭に見えている作品と、操作前の並び順）。
+        行が消えたり並びが変わっても、見ていた場所が飛ばないようにするための記録 */
+    private static class ListAnchor {
+        String topKey;
+        int topIndex;
+        final List<String> order = new ArrayList<>();
     }
 
-    /** v2.33: ページ表示「現在 / 総ページ数」を更新する。0件のときは表示しない */
+    /** v2.41: いま先頭に見えている作品と、その時点の並び順を記録する */
+    private ListAnchor captureAnchor(android.widget.ListView lv, List<Work> items) {
+        ListAnchor a = new ListAnchor();
+        if (items != null) for (Work w : items) a.order.add(w.key);
+        int first = lv == null ? -1 : lv.getFirstVisiblePosition();
+        a.topIndex = first;
+        a.topKey = (items != null && first >= 0 && first < items.size())
+            ? items.get(first).key : null;
+        return a;
+    }
+
+    /** v2.41: 更新後のリストでアンカーの作品の位置を返す。アンカーの作品が消えて
+        いれば、操作前の並びでその次にあり今も残っている最初の作品の位置。
+        決まらなければ -1 */
+    private int resolveAnchorIndex(ListAnchor a, List<Work> items) {
+        if (a == null || items == null || items.isEmpty()) return -1;
+        if (a.topKey != null) {
+            for (int i = 0; i < items.size(); i++)
+                if (a.topKey.equals(items.get(i).key)) return i;
+            int start = a.order.indexOf(a.topKey);
+            for (int i = start + 1; i < a.order.size(); i++) {
+                String k = a.order.get(i);
+                for (int j = 0; j < items.size(); j++)
+                    if (k.equals(items.get(j).key)) return j;
+            }
+        }
+        if (a.topIndex < 0) return -1;
+        return Math.min(a.topIndex, items.size() - 1);
+    }
+
+    /** v2.41: アンカーの位置へ先頭を戻す（データ変更後のレイアウトに合わせて post する） */
+    private void restoreAnchor(final android.widget.ListView lv, final ListAnchor a,
+                               final List<Work> items) {
+        if (lv == null || a == null) return;
+        final int idx = resolveAnchorIndex(a, items);
+        if (idx < 0) return;
+        lv.post(() -> {
+            lv.setSelectionFromTop(idx, lv.getListPaddingTop());
+            updatePageLabel(lv);
+        });
+    }
+
+    /** v2.41: 指定した子行が上下とも完全に見えているか */
+    private boolean isRowFullyVisible(android.widget.ListView lv, int childIdx) {
+        View c = lv.getChildAt(childIdx);
+        if (c == null) return false;
+        return c.getTop() >= lv.getListPaddingTop()
+            && c.getBottom() <= lv.getHeight() - lv.getListPaddingBottom();
+    }
+
+    /** v2.41: いま完全に表示されている行数（部分的に見えている行は数えない）。
+        数えられない異常系では 1 を返す */
+    private int fullyVisibleCount(android.widget.ListView lv) {
+        int n = 0;
+        for (int i = 0; i < lv.getChildCount(); i++)
+            if (isRowFullyVisible(lv, i)) n++;
+        return Math.max(1, n);
+    }
+
+    /** v2.41: ページ表示用のページサイズ。末尾まで見えていないときは、現在の表示位置で
+        「完全に表示されている行数」がそのままページサイズになる。末尾が見えているときは
+        残り件数で割れてしまわないよう、完全に見えている行の高さから推定する */
+    private int pageSizeForLabel(android.widget.ListView lv) {
+        int count = lv.getCount();
+        int last = lv.getLastVisiblePosition();
+        if (last < count - 1) return fullyVisibleCount(lv);
+        for (int i = 0; i < lv.getChildCount(); i++) {
+            if (!isRowFullyVisible(lv, i)) continue;
+            View c = lv.getChildAt(i);
+            int rowH = c.getHeight() + lv.getDividerHeight();
+            if (rowH <= 0) break;
+            int avail = lv.getHeight() - lv.getListPaddingTop() - lv.getListPaddingBottom()
+                + lv.getDividerHeight();
+            return Math.max(1, avail / rowH);
+        }
+        return fullyVisibleCount(lv);
+    }
+
+    /** ページ表示「現在 / 総ページ数」を更新する。0件のときは表示しない
+        v2.41: ページサイズは現在の表示位置で完全に表示されている行数を基準にする */
     private void updatePageLabel(android.widget.ListView lv) {
         Object tag = lv.getTag();
         if (!(tag instanceof TextView)) return;
         TextView label = (TextView) tag;
         int count = lv.getCount();
         if (count == 0) { label.setVisibility(View.INVISIBLE); return; }
-        int page = pageSizeOf(lv);
+        int page = pageSizeForLabel(lv);
         int total = (count + page - 1) / page;
         int cur = lv.getFirstVisiblePosition() / page + 1;
         if (cur < 1) cur = 1;
@@ -3045,15 +3158,29 @@ public class MainActivity extends Activity {
         label.setVisibility(View.VISIBLE);
     }
 
+    /** v2.41: ページ送り。進み幅は「完全に表示されている行」を基準に決める。
+        次へ: 最後の行が完全に見えていればその次の作品へ、半分だけ見えていれば
+        その行を次のページの先頭にする。前へ: 完全に表示されている行数ぶん戻る。
+        端では進めない。移動先は setSelectionFromTop でリストの先頭にそろえる */
     private void pageScroll(android.widget.ListView lv, int dir) {
         int count = lv.getCount();
         if (count == 0) return;
-        // v2.33: 「いま見えている件数」を基準に進める。従来は last-first で完全表示の
-        // 件数より1件少なく、ページごとに同じ作品が重なって位置がずれていた。
-        // 移動先は setSelectionFromTop でリストの先頭にそろえる
         int first = lv.getFirstVisiblePosition();
-        int page = pageSizeOf(lv);
-        int target = dir > 0 ? Math.min(count - 1, first + page) : Math.max(0, first - page);
+        if (first < 0) return;
+        int target;
+        if (dir > 0) {
+            int last = lv.getLastVisiblePosition();
+            if (last < 0) return;
+            boolean lastFull = isRowFullyVisible(lv, last - first);
+            if (last >= count - 1 && lastFull) return; // 末尾まで完全に見えている
+            target = lastFull ? last + 1 : last;
+            if (target <= first) target = first + 1;   // 1行が画面より高い等の異常系でも進めるように
+            if (target > count - 1) target = count - 1;
+            if (target <= first) return;               // 先頭が最終行なら進めない
+        } else {
+            target = Math.max(0, first - fullyVisibleCount(lv));
+            if (target == first) return;
+        }
         lv.setSelectionFromTop(target, lv.getListPaddingTop());
         lv.post(() -> updatePageLabel(lv));
     }
@@ -4712,19 +4839,19 @@ public class MainActivity extends Activity {
             + "件 ・ アニメ視聴 " + animeN + "件");
     }
 
-    /** v2.3: 状態・アニメ・★の変更をその行だけに反映する（本棚フォルダの再走査や
-        画面全体の再構築をしないので、電子ペーパーでも間が空かない）。
-        フィルタに合わなくなった行はその場で一覧から外す。
-        最近変更順のときだけ、メモリ内の一覧で並べ直す */
+    /** v2.41: 状態・アニメ・★の変更を読書一覧へ反映する。行だけの部分更新はやめ、
+        フィルタ＋並び替えをかけ直して保持リストを作り直す方式に統一した
+        （件数表示の更新は applyHistoryFilter 内の updateHistoryCounts が担う）。
+        作り直しの前後でアンカーを保持し、見ていた場所が飛ばないようにする */
     private void refreshHistRow(Work w) {
-        updateHistoryCounts();
-        if (histSort == 2) { applyHistoryFilter(); return; }
-        int di = historyWorks.indexOf(w);
-        if (di >= 0 && !histFilterMatch(w, historyFavs.get(di))) {
-            historyWorks.remove(di);
-            historyFavs.remove(di);
-        }
-        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+        refreshHistoryList();
+    }
+
+    /** v2.41: 読書一覧の保持リストを作り直し、アンカーの位置へ先頭を戻す */
+    private void refreshHistoryList() {
+        ListAnchor a = captureAnchor(histListView, historyWorks);
+        applyHistoryFilter();
+        restoreAnchor(histListView, a, historyWorks);
     }
 
     private void reloadHistory() {
@@ -4800,6 +4927,11 @@ public class MainActivity extends Activity {
                 histAllFavs.clear(); histAllFavs.addAll(fs);
                 rebuildHistGenreBar();
                 applyHistoryFilter();
+                // v2.41: カテゴリ変更・一覧から削除のときは、控えたアンカーへ先頭を戻す
+                if (pendingHistAnchor != null) {
+                    restoreAnchor(histListView, pendingHistAnchor, historyWorks);
+                    pendingHistAnchor = null;
+                }
             });
         }).start();
     }
