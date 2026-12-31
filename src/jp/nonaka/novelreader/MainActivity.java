@@ -294,6 +294,18 @@ public class MainActivity extends Activity {
             if (col < 2) p.rightMargin = dp(4);
             row.addView(b, p);
         }
+        // v2.39: 最終行が3セルに満たないときは空のセルで埋め、全行の列幅をそろえる
+        // （重み任せだと最終行のチップだけ横に伸びてしまうため）
+        int rem = labels.length % 3;
+        if (rem != 0) {
+            for (int c = rem; c < 3; c++) {
+                View filler = new View(this);
+                LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, -2, 1);
+                if (c > 0) fp.leftMargin = dp(4);
+                if (c < 2) fp.rightMargin = dp(4);
+                row.addView(filler, fp);
+            }
+        }
         for (int j = 0; j < btns.length; j++) {
             boolean sel = j == 0;
             styleToggleBtn(btns[j], sel);
@@ -366,9 +378,10 @@ public class MainActivity extends Activity {
             // v2.33: タイトルは1行に固定（長い場合は…で省略）。行高がそろうことでページ送りも安定する
             // v2.37: 理由行はおすすめのみ（タイトル1行＋作者1行＋理由1行）。検索結果は理由が
             // 無いので行自体を出さず、2行＋ボタン行に詰める（リスト内では全行同高を維持）
+            // v2.39: リストのタイトルは全画面 16sp に統一（作者行は 15sp のまま）
             TextView tv = new TextView(MainActivity.this);
             tv.setText(w.title);
-            tv.setTextColor(cText()); tv.setTextSize(15);
+            tv.setTextColor(cText()); tv.setTextSize(16);
             tv.setMinLines(1); tv.setMaxLines(1);
             tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if (searchList && pos == selectedResult) tv.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -591,7 +604,8 @@ public class MainActivity extends Activity {
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btn.setTextSize(17);
         btn.setAllCaps(false);
-        btn.setMinHeight(dp(56));
+        // v2.39: 主要ボタンの高さを 44dp に統一（高さの体系への寄せ）
+        btn.setMinHeight(dp(44));
         btn.setPadding(dp(8), dp(10), dp(8), dp(10));
     }
 
@@ -852,7 +866,8 @@ public class MainActivity extends Activity {
         Button libraryBtn = gridButton("本棚", "保存済みEPUB");
         libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
         grow1.addView(libraryBtn);
-        LinearLayout.LayoutParams rp1 = new LinearLayout.LayoutParams(-1, 0, 1);
+        // v2.39: カード行は重み伸縮をやめて固定高（104dp）にし、間延びを無くす
+        LinearLayout.LayoutParams rp1 = new LinearLayout.LayoutParams(-1, dp(104));
         rp1.topMargin = dp(5); rp1.bottomMargin = dp(5);
         root.addView(grow1, rp1);
 
@@ -863,7 +878,7 @@ public class MainActivity extends Activity {
         Button setBtn = gridButton("設定", "AI・データ管理");
         setBtn.setOnClickListener(v -> showScreen(settingsScreen));
         grow2.addView(setBtn);
-        LinearLayout.LayoutParams rp2 = new LinearLayout.LayoutParams(-1, 0, 1);
+        LinearLayout.LayoutParams rp2 = new LinearLayout.LayoutParams(-1, dp(104));
         rp2.topMargin = dp(5); rp2.bottomMargin = dp(5);
         root.addView(grow2, rp2);
 
@@ -1307,17 +1322,20 @@ public class MainActivity extends Activity {
             wp.rightMargin = dp(6);
             chipRow.addView(spacer, wp);
         }
-        Button add = new Button(this);
+        // v2.39: 追加ボタンもカテゴリチップと同じ作り（TextView・高さ28dp・帯 約24dp）に統一。
+        // 背景はチップの未選択状態と同じものを生成時に決める（生成後に差し替えない）
+        TextView add = new TextView(this);
         add.setText("＋ カテゴリ追加");
-        styleOutlineBtn(add);
+        add.setBackground(touchBg(pillOutline(cBorderBtn()), 2));
+        add.setTextColor(cText());
         add.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        add.setTextSize(15);
-        add.setAllCaps(false);
-        // v2.38: チップの高さ（28dp）に合わせて追加ボタンも詰める
-        add.setMinHeight(dp(28));
-        add.setPadding(dp(16), dp(2), dp(16), dp(2));
+        add.setTextSize(14);
+        add.setGravity(android.view.Gravity.CENTER);
+        add.setClickable(true);
+        add.setSingleLine(true);
+        add.setPadding(dp(12), dp(2), dp(12), dp(2));
         add.setOnClickListener(v -> showCategoryEditDialog(null));
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, dp(28));
         ap.topMargin = dp(6);
         add.setLayoutParams(ap);
         categoryBar.addView(add);
@@ -3935,6 +3953,17 @@ public class MainActivity extends Activity {
     /** v2.3: アニメピル（付け外しのトグル。状態ピルより一段弱い見た目にする:
         OFFは細いグレー枠＋グレー文字、ONはプライマリ塗り）。v2.36で TextView 化（flagPill と同じ作り） */
     private TextView animePill(boolean on) {
+        return animePill(on, false);
+    }
+
+    /** v2.39: 読書一覧専用のアニメピルの内寄せ（上5dp・下11dp＝帯 約20dpのまま、
+        帯の中心を読書一覧の状態ピル（帯24dp・中心15の位置）に一致させる） */
+    private android.graphics.drawable.Drawable touchBgCenter(android.graphics.drawable.Drawable d) {
+        return new android.graphics.drawable.InsetDrawable(d, 0, dp(5), 0, dp(11));
+    }
+
+    /** center=true のときは読書一覧用に帯の中心を状態ピルへ合わせる（背景は必ずこの中で決める） */
+    private TextView animePill(boolean on, boolean center) {
         TextView b = new TextView(this);
         b.setText("アニメ");
         b.setTextSize(12);
@@ -3942,8 +3971,8 @@ public class MainActivity extends Activity {
         b.setTextColor(cText());
         b.setGravity(android.view.Gravity.CENTER);
         b.setClickable(true);
-        if (on) { b.setBackground(touchBg(pillBg(cPrimary()))); b.setTextColor(0xFFFFFFFF); }
-        else { b.setBackground(touchBg(roundBg(cCard(), cBorderBtn(), 1, 999))); b.setTextColor(cSub()); }
+        if (on) { b.setBackground(center ? touchBgCenter(pillBg(cPrimary())) : touchBg(pillBg(cPrimary()))); b.setTextColor(0xFFFFFFFF); }
+        else { b.setBackground(center ? touchBgCenter(roundBg(cCard(), cBorderBtn(), 1, 999)) : touchBg(roundBg(cCard(), cBorderBtn(), 1, 999))); b.setTextColor(cSub()); }
         b.setPadding(dp(10), dp(2), dp(10), dp(2));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(36));
         p.rightMargin = dp(2);
@@ -4343,7 +4372,8 @@ public class MainActivity extends Activity {
                 String catLabel = w.cat.isEmpty() ? "未分類" : w.cat;
                 if (!catLabel.equals(w.genre)) a.append(" ・ ").append(catLabel);
                 av.setText(a.toString());
-                av.setTextColor(cText()); av.setTextSize(16);
+                // v2.39: リストのメタ行は全画面 15sp に統一（タイトルは 16sp のまま）
+                av.setTextColor(cText()); av.setTextSize(15);
                 av.setSingleLine(true);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 row.addView(av);
@@ -4366,7 +4396,8 @@ public class MainActivity extends Activity {
                 side.setOrientation(LinearLayout.HORIZONTAL);
                 side.setGravity(android.view.Gravity.BOTTOM);
                 // アニメピルは★の左隣（トグル系を右側にまとめる）
-                TextView anPill = animePill(w.anime);
+                // v2.39: 読書一覧では帯の中心を状態ピルに合わせた版を使う
+                TextView anPill = animePill(w.anime, true);
                 anPill.setTextSize(13);
                 anPill.setOnClickListener(v -> { setHistoryAnime(w, !w.anime); refreshHistRow(w); });
                 side.addView(anPill);
