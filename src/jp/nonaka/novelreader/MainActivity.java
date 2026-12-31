@@ -152,11 +152,11 @@ public class MainActivity extends Activity {
     private Button starButton(final Work w, final android.widget.BaseAdapter ad) {
         Button b = new Button(this);
         b.setText(w.fav ? "★" : "☆");
-        b.setTextSize(28);
+        b.setTextSize(24);
         b.setTextColor(cStar());
         b.setBackgroundColor(0x00000000);
         b.setAllCaps(false);
-        b.setMinWidth(dp(50)); b.setMinHeight(dp(52));
+        b.setMinWidth(dp(36)); b.setMinHeight(dp(36));
         b.setPadding(0, 0, 0, 0);
         b.setOnClickListener(v -> onStarToggle(w, ad));
         return b;
@@ -350,7 +350,7 @@ public class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(MainActivity.this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setBackgroundColor(searchList && pos == selectedResult ? cSelRow() : cCard());
-            row.setPadding(dp(10), dp(8), dp(12), dp(8));
+            row.setPadding(dp(10), dp(6), dp(12), dp(6));
             // v2.33: タイトルは1行に固定（長い場合は…で省略）。行の高さは必ず3行分にそろえる
             // （タイトル1行＋作者1行＋理由1行）。行高がそろうことでページ送りも安定する
             TextView tv = new TextView(MainActivity.this);
@@ -943,7 +943,7 @@ public class MainActivity extends Activity {
                 LinearLayout row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
                 row.setBackgroundColor(cCard());
-                row.setPadding(dp(10), dp(8), dp(12), dp(8));
+                row.setPadding(dp(10), dp(6), dp(12), dp(6));
                 String lbl = bookLabels.get(pos);
                 int nl = lbl.indexOf('\n');
                 String ttl = nl >= 0 ? lbl.substring(0, nl) : lbl;
@@ -974,9 +974,9 @@ public class MainActivity extends Activity {
                     bottom.addView(bSpacer, new LinearLayout.LayoutParams(0, 1, 1));
                     Button star = new Button(MainActivity.this);
                     star.setText(fav ? "★" : "☆");
-                    star.setTextSize(28); star.setTextColor(cStar());
+                    star.setTextSize(24); star.setTextColor(cStar());
                     star.setBackgroundColor(0x00000000);
-                    star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
+                    star.setMinWidth(dp(36)); star.setMinHeight(dp(36));
                     star.setPadding(0, 0, 0, 0);
                     star.setOnClickListener(v -> {
                         setCategory(f, fav ? "既読" : "お気に入り");
@@ -1002,9 +1002,9 @@ public class MainActivity extends Activity {
                     bottom.addView(star);
                     Button read = new Button(MainActivity.this);
                     read.setText("📖");
-                    read.setTextSize(24); read.setTextColor(cText());
+                    read.setTextSize(21); read.setTextColor(cText());
                     read.setBackgroundColor(0x00000000);
-                    read.setMinWidth(dp(56)); read.setMinHeight(dp(56));
+                    read.setMinWidth(dp(36)); read.setMinHeight(dp(36));
                     read.setPadding(0, 0, 0, 0);
                     read.setOnClickListener(v -> openBook(f));
                     bottom.addView(read);
@@ -3919,7 +3919,7 @@ public class MainActivity extends Activity {
         b.setTextColor(0xFFFFFFFF);
         b.setMinWidth(0); b.setMinHeight(0);
         b.setPadding(0, 0, 0, 0);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(32), dp(32));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(30), dp(30));
         p.leftMargin = dp(4);
         b.setLayoutParams(p);
         return b;
@@ -4220,7 +4220,7 @@ public class MainActivity extends Activity {
                 LinearLayout row = new LinearLayout(MainActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
                 row.setBackgroundColor(cCard());
-                row.setPadding(dp(10), dp(8), dp(12), dp(8));
+                row.setPadding(dp(10), dp(6), dp(12), dp(6));
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(w.title);
                 tv.setTextColor(cText()); tv.setTextSize(16);
@@ -4259,19 +4259,14 @@ public class MainActivity extends Activity {
                     a.append(" ・ 保存 ").append(w.libEpisodes).append("話");
                 }
                 if (!w.genre.isEmpty()) a.append(" ・ ").append(w.genre);
+                // v2.34: カテゴリ行を廃止し、作者行の末尾へ統合する（ジャンルと同名のときは二重表示しない）
+                String catLabel = w.cat.isEmpty() ? "未分類" : w.cat;
+                if (!catLabel.equals(w.genre)) a.append(" ・ ").append(catLabel);
                 av.setText(a.toString());
                 av.setTextColor(cText()); av.setTextSize(16);
                 av.setSingleLine(true);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 row.addView(av);
-                // カテゴリ行（表示内容は従来どおりカテゴリ名のみ）
-                TextView catTv = new TextView(MainActivity.this);
-                catTv.setText(w.cat.isEmpty() ? "未分類" : w.cat);
-                catTv.setTextSize(14); catTv.setTextColor(cSub());
-                LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(-1, -2);
-                catLp.topMargin = dp(2);
-                catTv.setLayoutParams(catLp);
-                row.addView(catTv);
                 // v2.32: 下端のボタン行（左=状態ピル、右=アニメ／★／📖・⬇。さがす行と同じ下寄せ）
                 LinearLayout flags = new LinearLayout(MainActivity.this);
                 flags.setOrientation(LinearLayout.HORIZONTAL);
@@ -4296,9 +4291,9 @@ public class MainActivity extends Activity {
                 side.addView(anPill);
                 Button star = new Button(MainActivity.this);
                 star.setText(w.fav ? "★" : "☆");
-                star.setTextSize(29); star.setTextColor(cStar());
+                star.setTextSize(24); star.setTextColor(cStar());
                 star.setBackgroundColor(0x00000000);
-                star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
+                star.setMinWidth(dp(36)); star.setMinHeight(dp(36));
                 star.setPadding(0, 0, 0, 0);
                 star.setOnClickListener(v -> {
                     boolean nf = !w.fav;
@@ -4316,9 +4311,9 @@ public class MainActivity extends Activity {
                 side.addView(star);
                 Button icon = new Button(MainActivity.this);
                 icon.setText(w.inLib ? "📖" : "⬇");
-                icon.setTextSize(25); icon.setTextColor(cText());
+                icon.setTextSize(21); icon.setTextColor(cText());
                 icon.setBackgroundColor(0x00000000);
-                icon.setMinWidth(dp(56)); icon.setMinHeight(dp(56));
+                icon.setMinWidth(dp(36)); icon.setMinHeight(dp(36));
                 icon.setPadding(0, 0, 0, 0);
                 icon.setOnClickListener(v -> {
                     if (w.inLib && w.libFile != null) openBook(w.libFile);
