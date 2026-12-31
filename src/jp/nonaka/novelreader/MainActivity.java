@@ -115,6 +115,7 @@ public class MainActivity extends Activity {
     private String histQuery = "";
     private int histSort = 0; // 0=登録順 1=タイトル順 2=最近変更順
     private EditText histSearchInput;
+    private Button histClearBtn;
     private TextView histEmptyView, updCheckInfo;
     private Button updCheckBtn;
     private volatile boolean updChecking = false, updCancel = false;
@@ -332,6 +333,8 @@ public class MainActivity extends Activity {
         // v2.3: 連載状態（0=不明 1=連載中 2=完結 3=短編）と最終変更日時
         int serial = 0;
         long upd = 0;
+        // v2.31: 本棚EPUBのサイドカーに記録された保存話数（-1=不明）。「+n話」バッジの基準
+        int libEpisodes = -1;
     }
 
     /** 検索・おすすめ結果の行（タイトル＋★＋既読ボタン） */
@@ -344,10 +347,9 @@ public class MainActivity extends Activity {
         public View getView(int pos, View convert, android.view.ViewGroup parent) {
             final Work w = items.get(pos);
             LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setOrientation(LinearLayout.VERTICAL);
             row.setBackgroundColor(searchList && pos == selectedResult ? cSelRow() : cCard());
             row.setPadding(dp(10), dp(8), dp(12), dp(8));
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             // 行の高さは必ず4行分にそろえる（タイトル最大2行＋作者1行＋理由1行）
             TextView tv = new TextView(MainActivity.this);
             tv.setText(w.title);
@@ -376,21 +378,19 @@ public class MainActivity extends Activity {
             tv.setOnLongClickListener(rowLong);
             av.setOnLongClickListener(rowLong);
             rv.setOnLongClickListener(rowLong);
-            LinearLayout col = new LinearLayout(MainActivity.this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            col.addView(tv, new LinearLayout.LayoutParams(-1, -2));
-            col.addView(av, new LinearLayout.LayoutParams(-1, -2));
-            col.addView(rv, new LinearLayout.LayoutParams(-1, -2));
-            // v2.3: 左のフラグ行は「決める系」だけ（状態ピル／✓既読／✕除外）。
-            // 付けると読書一覧に登録され、このリストから外れる
+            row.addView(tv, new LinearLayout.LayoutParams(-1, -2));
+            row.addView(av, new LinearLayout.LayoutParams(-1, -2));
+            row.addView(rv, new LinearLayout.LayoutParams(-1, -2));
+            // v2.31: ボタン類は行の下端にそろえる（下寄せ）。
+            // 左は「決める系」（状態ピル／✓既読／✕除外。付けると読書一覧に登録され、このリストから外れる）
             LinearLayout flags = new LinearLayout(MainActivity.this);
             flags.setOrientation(LinearLayout.HORIZONTAL);
-            flags.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            flags.setGravity(android.view.Gravity.BOTTOM);
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
             flp.topMargin = dp(4);
             flags.setLayoutParams(flp);
             final WorkAdapter self = this;
-            Button stPill = statusPill(w);
+            Button stPill = findStatusPill(w);
             stPill.setOnClickListener(v -> showStatusChooser(w, () -> registerAndRemove(w, self)));
             flags.addView(stPill);
             // v2.3: 「✓ 既読」ボタン（1タップで既読として登録）
@@ -409,13 +409,14 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this, "対象外にしました。次から表示しません", Toast.LENGTH_SHORT).show();
             });
             flags.addView(ngBtn);
-            col.addView(flags);
-            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            // 右側グループを右端へ押し出すためのスペーサー
+            View spacer = new View(MainActivity.this);
+            flags.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
             // v2.3: 右側はトグル系（アニメ／★）と↓をまとめる。
             // アニメはフラグの付け外しだけで、行はリストに残る（外れるのは状態選択と除外のときだけ）
             LinearLayout side = new LinearLayout(MainActivity.this);
             side.setOrientation(LinearLayout.HORIZONTAL);
-            side.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            side.setGravity(android.view.Gravity.BOTTOM);
             Button anPill = animePill(w.anime);
             anPill.setOnClickListener(v -> {
                 setHistoryAnime(w, !w.anime);
@@ -432,7 +433,8 @@ public class MainActivity extends Activity {
                 else selectRecResult(w);
             });
             side.addView(dl);
-            row.addView(side);
+            flags.addView(side);
+            row.addView(flags);
             return row;
         }
     }
@@ -3763,6 +3765,18 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** v2.31: さがす行専用の状態ピル。読書一覧に未登録の作品は、まだ何も決まっていないので
+        「未読 ▽」ではなく「選択 ▽」と出す（見た目は未選択ピルと同じ白地＋太枠）。
+        登録済みの作品は従来どおり現在の状態名を出す。読書一覧画面では使わない */
+    private Button findStatusPill(Work w) {
+        if (!historyKeys().contains(w.key)) {
+            Button b = flagPill("選択 ▽", false);
+            b.setBackground(pillOutline(cBorderStrong()));
+            return b;
+        }
+        return statusPill(w);
+    }
+
     /** v2.3: アニメピル（付け外しのトグル。状態ピルより一段弱い見た目にする:
         OFFは細いグレー枠＋グレー文字、ONはプライマリ塗り） */
     private Button animePill(boolean on) {
@@ -3995,7 +4009,7 @@ public class MainActivity extends Activity {
         LinearLayout root = screenRoot();
         root.addView(section("読書一覧"));
         historyInfo = new TextView(this);
-        historyInfo.setTextSize(15); historyInfo.setTextColor(cText());
+        historyInfo.setTextSize(16); historyInfo.setTextColor(cText());
         root.addView(historyInfo);
         // v2.3: 更新チェック行
         LinearLayout updRow = new LinearLayout(this);
@@ -4006,14 +4020,14 @@ public class MainActivity extends Activity {
         updCheckBtn.setText("更新チェック");
         stylePrimaryBtn(updCheckBtn);
         updCheckBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        updCheckBtn.setTextSize(14);
+        updCheckBtn.setTextSize(15);
         updCheckBtn.setAllCaps(false);
         updCheckBtn.setMinHeight(dp(44));
         updCheckBtn.setPadding(dp(16), dp(6), dp(16), dp(6));
         updCheckBtn.setOnClickListener(v -> startUpdateCheck());
         updRow.addView(updCheckBtn);
         updCheckInfo = new TextView(this);
-        updCheckInfo.setTextSize(13); updCheckInfo.setTextColor(cSub());
+        updCheckInfo.setTextSize(14); updCheckInfo.setTextColor(cSub());
         LinearLayout.LayoutParams uip = new LinearLayout.LayoutParams(-2, -2);
         uip.leftMargin = dp(10);
         updCheckInfo.setLayoutParams(uip);
@@ -4029,19 +4043,44 @@ public class MainActivity extends Activity {
         histSearchInput.setSingleLine(true);
         histSearchInput.setHint("タイトル・作者で検索");
         styleInput(histSearchInput);
-        histSearchInput.setTextSize(15);
-        LinearLayout.LayoutParams sip = new LinearLayout.LayoutParams(0, -2, 1);
-        sip.rightMargin = dp(6);
-        histSearchInput.setLayoutParams(sip);
+        histSearchInput.setTextSize(16);
+        // v2.31: 右端の一括消去ボタンに文字が重ならないよう右パディングを広げる
+        histSearchInput.setPadding(histSearchInput.getPaddingLeft(), histSearchInput.getPaddingTop(),
+            dp(44), histSearchInput.getPaddingBottom());
+        histSearchInput.setLayoutParams(new android.widget.FrameLayout.LayoutParams(-1, -2));
         histSearchInput.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
             public void onTextChanged(CharSequence cs, int a, int b, int c) {}
             public void afterTextChanged(android.text.Editable e) {
                 histQuery = e.toString().trim();
+                // v2.31: 文字があるときだけ一括消去ボタンを出す
+                if (histClearBtn != null) histClearBtn.setVisibility(e.length() > 0 ? View.VISIBLE : View.GONE);
                 applyHistoryFilter();
             }
         });
-        findRow.addView(histSearchInput);
+        // v2.31: 検索欄＋一括消去ボタン（文字があるときだけ右端に「✕」。押すと検索語が消えて一覧が戻る）
+        android.widget.FrameLayout searchWrap = new android.widget.FrameLayout(this);
+        LinearLayout.LayoutParams swp = new LinearLayout.LayoutParams(0, -2, 1);
+        swp.rightMargin = dp(6);
+        searchWrap.setLayoutParams(swp);
+        searchWrap.addView(histSearchInput);
+        histClearBtn = new Button(this);
+        histClearBtn.setText("✕");
+        histClearBtn.setTextSize(13);
+        histClearBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        histClearBtn.setAllCaps(false);
+        histClearBtn.setBackground(pillBg(cPrimary()));
+        histClearBtn.setTextColor(0xFFFFFFFF);
+        histClearBtn.setMinWidth(0); histClearBtn.setMinHeight(0);
+        histClearBtn.setPadding(0, 0, 0, 0);
+        android.widget.FrameLayout.LayoutParams clp = new android.widget.FrameLayout.LayoutParams(dp(28), dp(28));
+        clp.gravity = android.view.Gravity.RIGHT | android.view.Gravity.CENTER_VERTICAL;
+        clp.rightMargin = dp(8);
+        histClearBtn.setLayoutParams(clp);
+        histClearBtn.setVisibility(View.GONE);
+        histClearBtn.setOnClickListener(v -> histSearchInput.setText(""));
+        searchWrap.addView(histClearBtn);
+        findRow.addView(searchWrap);
         findRow.addView(histSortButton());
         root.addView(findRow);
         histFavScroll = new android.widget.HorizontalScrollView(this);
@@ -4067,7 +4106,7 @@ public class MainActivity extends Activity {
         root.addView(aiCatsBtn);
         histEmptyView = new TextView(this);
         histEmptyView.setText("該当する作品がありません");
-        histEmptyView.setTextSize(15); histEmptyView.setTextColor(cSub());
+        histEmptyView.setTextSize(16); histEmptyView.setTextColor(cSub());
         histEmptyView.setGravity(android.view.Gravity.CENTER);
         histEmptyView.setPadding(0, dp(16), 0, dp(8));
         histEmptyView.setVisibility(View.GONE);
@@ -4092,7 +4131,7 @@ public class MainActivity extends Activity {
                 col.setPadding(dp(6), dp(6), dp(6), dp(6));
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(w.title);
-                tv.setTextColor(cText()); tv.setTextSize(15);
+                tv.setTextColor(cText()); tv.setTextSize(16);
                 tv.setMinLines(2); tv.setMaxLines(2);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 // v2.3: タイトル行（右端に新着話数バッジ）
@@ -4104,7 +4143,7 @@ public class MainActivity extends Activity {
                 if (bd > 0) {
                     TextView bdg = new TextView(MainActivity.this);
                     bdg.setText("+" + bd + "話");
-                    bdg.setTextSize(12);
+                    bdg.setTextSize(13);
                     bdg.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                     bdg.setTextColor(cText());
                     bdg.setBackground(roundBg(cCard(), cPrimary(), 2, 6));
@@ -4120,9 +4159,16 @@ public class MainActivity extends Activity {
                 if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
                 if (!w.site.isEmpty()) a.append(w.site);
                 if (w.serial != 0) a.append(" ・ ").append(serialLabel(w.serial));
+                // v2.31: 話数と保存話数を併記する（「+n話」バッジの差が目で追えるように）
+                if (w.episodes > 0) {
+                    a.append(" ・ 全").append(w.episodes).append("話");
+                    if (w.libEpisodes > 0) a.append("（保存 ").append(w.libEpisodes).append("話）");
+                } else if (w.libEpisodes > 0) {
+                    a.append(" ・ 保存 ").append(w.libEpisodes).append("話");
+                }
                 if (!w.genre.isEmpty()) a.append(" ・ ").append(w.genre);
                 av.setText(a.toString());
-                av.setTextColor(cText()); av.setTextSize(15);
+                av.setTextColor(cText()); av.setTextSize(16);
                 av.setSingleLine(true);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 col.addView(av);
@@ -4134,22 +4180,24 @@ public class MainActivity extends Activity {
                 flp.topMargin = dp(4);
                 flags.setLayoutParams(flp);
                 Button stPill = statusPill(w);
+                stPill.setTextSize(13);
                 stPill.setOnClickListener(v -> showStatusChooser(w, () -> refreshHistRow(w)));
                 flags.addView(stPill);
                 TextView catTv = new TextView(MainActivity.this);
                 catTv.setText(w.cat.isEmpty() ? "未分類" : w.cat);
-                catTv.setTextSize(13); catTv.setTextColor(cSub());
+                catTv.setTextSize(14); catTv.setTextColor(cSub());
                 catTv.setPadding(dp(8), 0, 0, 0);
                 flags.addView(catTv);
                 col.addView(flags);
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
                 // v2.3: アニメピルは★の左隣に置く（トグル系を右側にまとめる）
                 Button anPill = animePill(w.anime);
+                anPill.setTextSize(13);
                 anPill.setOnClickListener(v -> { setHistoryAnime(w, !w.anime); refreshHistRow(w); });
                 row.addView(anPill);
                 Button star = new Button(MainActivity.this);
                 star.setText(w.fav ? "★" : "☆");
-                star.setTextSize(28); star.setTextColor(cStar());
+                star.setTextSize(29); star.setTextColor(cStar());
                 star.setBackgroundColor(0x00000000);
                 star.setMinWidth(dp(56)); star.setMinHeight(dp(56));
                 star.setPadding(0, 0, 0, 0);
@@ -4169,7 +4217,7 @@ public class MainActivity extends Activity {
                 row.addView(star);
                 Button icon = new Button(MainActivity.this);
                 icon.setText(w.inLib ? "📖" : "⬇");
-                icon.setTextSize(24); icon.setTextColor(cText());
+                icon.setTextSize(25); icon.setTextColor(cText());
                 icon.setBackgroundColor(0x00000000);
                 icon.setMinWidth(dp(56)); icon.setMinHeight(dp(56));
                 icon.setPadding(0, 0, 0, 0);
@@ -4212,7 +4260,7 @@ public class MainActivity extends Activity {
         final Button b = new Button(this);
         styleOutlineBtn(b);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setTextSize(13);
+        b.setTextSize(14);
         b.setAllCaps(false);
         b.setMinHeight(dp(44));
         b.setPadding(dp(10), dp(6), dp(10), dp(6));
@@ -4229,12 +4277,13 @@ public class MainActivity extends Activity {
     /** v2.3: 横スクロールするチップ列の端に重ねるマーク（表示専用で押せない） */
     private TextView chipMark() {
         TextView t = new TextView(this);
-        t.setTextSize(14);
+        t.setTextSize(11);
         t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         t.setTextColor(cText());
-        t.setBackgroundColor(cBg());
+        // v2.31: 細い縦長の四角で囲む（中は背景色で塗り、後ろのチップが透けないようにする）
+        t.setBackground(roundBg(cBg(), cBorderStrong(), 2, 2));
         t.setGravity(android.view.Gravity.CENTER);
-        t.setPadding(dp(3), 0, dp(3), 0);
+        t.setPadding(0, 0, 0, 0);
         t.setVisibility(View.GONE);
         return t;
     }
@@ -4244,10 +4293,10 @@ public class MainActivity extends Activity {
             final TextView markL, final TextView markR, final boolean favBar) {
         android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
         wrap.addView(hsv, new android.widget.FrameLayout.LayoutParams(-1, -2));
-        android.widget.FrameLayout.LayoutParams lpL = new android.widget.FrameLayout.LayoutParams(-2, -1);
+        android.widget.FrameLayout.LayoutParams lpL = new android.widget.FrameLayout.LayoutParams(dp(17), -1);
         lpL.gravity = android.view.Gravity.LEFT;
         wrap.addView(markL, lpL);
-        android.widget.FrameLayout.LayoutParams lpR = new android.widget.FrameLayout.LayoutParams(-2, -1);
+        android.widget.FrameLayout.LayoutParams lpR = new android.widget.FrameLayout.LayoutParams(dp(17), -1);
         lpR.gravity = android.view.Gravity.RIGHT;
         wrap.addView(markR, lpR);
         hsv.setOnScrollChangeListener((v, x, y, ox, oy) -> updateChipMarks(favBar));
@@ -4298,6 +4347,18 @@ public class MainActivity extends Activity {
     }
 
     private int updBadgeFor(String key) { return loadUpdBadgeMap().getOrDefault(key, 0); }
+
+    /** v2.31: 本棚EPUBのサイドカー（.json）に記録された保存話数を返す。取れなければ -1 */
+    private int sidecarEpisodes(Work w) {
+        if (w.libFile == null) return -1;
+        try {
+            File meta = new File(w.libFile.getParentFile(), w.libFile.getName() + ".json");
+            if (!meta.exists()) return -1;
+            org.json.JSONObject o = new org.json.JSONObject(new String(
+                java.nio.file.Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8));
+            return o.has("episodes") ? (int) o.optLong("episodes", -1) : -1;
+        } catch (Exception e) { return -1; }
+    }
 
     /** 作品の最新話数と連載状態をサイトから取る。戻り値 {最新話数, 連載状態} */
     private int[] fetchLatestInfo(Work w) throws Exception {
@@ -4374,8 +4435,16 @@ public class MainActivity extends Activity {
                         }
                     }
                     if (li[0] > 0) {
-                        if (li[0] > w.episodes) { badges.put(w.key, li[0] - w.episodes); news++; }
-                        else badges.remove(w.key);
+                        // v2.31: 基準は履歴データの話数ではなく、サイドカーに記録された保存話数。
+                        // 履歴側が0の作品で最新話数そのままがバッジに出る不具合があったため
+                        int saved = sidecarEpisodes(w);
+                        if (saved >= 0) {
+                            if (li[0] > saved) { badges.put(w.key, li[0] - saved); news++; }
+                            else badges.remove(w.key);
+                        } else {
+                            // サイドカーから話数が取れない作品はバッジ判定の対象外（根拠のないバッジは消す）
+                            badges.remove(w.key);
+                        }
                     }
                 } catch (Exception e) { fails++; }
                 try { Thread.sleep(200); } catch (Exception ignored) {}
@@ -4475,6 +4544,8 @@ public class MainActivity extends Activity {
                     if (libMap.containsKey(w.key)) { w.inLib = true; w.libFile = libMap.get(w.key); }
                     if (w.serial == 0 && libMeta.containsKey(w.key))
                         w.serial = (int) libMeta.get(w.key).optLong("serial", 0);
+                    if (libMeta.containsKey(w.key))
+                        w.libEpisodes = (int) libMeta.get(w.key).optLong("episodes", -1);
                     if (w.title.trim().isEmpty() && w.libFile != null)
                         w.title = w.libFile.getName().replaceAll("_\\d{8}-\\d{6}\\.epub$", "").replace(".epub", "");
                     if (w.title.trim().isEmpty() && w.url.isEmpty()) continue;
@@ -4492,6 +4563,7 @@ public class MainActivity extends Activity {
                 w.key = e.getKey(); w.tags = o.optString("tags");
                 w.genre = o.optString("genre"); w.story = o.optString("story");
                 w.episodes = (int) o.optLong("episodes", 0);
+                w.libEpisodes = (int) o.optLong("episodes", -1);
                 w.serial = (int) o.optLong("serial", 0);
                 w.inLib = true; w.libFile = libMap.get(e.getKey());
                 w.cat = w.genre;
@@ -4532,6 +4604,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < labels.length; i++) {
             final int f = fvals[i];
             Button b = filterChip(labels[i], histStatusFilter == f);
+            b.setTextSize(14);
             b.setOnClickListener(v -> { histStatusFilter = f; rebuildHistFavBar(); applyHistoryFilter(); });
             histFavBar.addView(b);
         }
@@ -4542,18 +4615,22 @@ public class MainActivity extends Activity {
         if (histGenreBar == null) return;
         histGenreBar.removeAllViews();
         Button all = filterChip("すべて", histCatFilter == null);
+        all.setTextSize(14);
         all.setOnClickListener(v -> { histCatFilter = null; rebuildHistGenreBar(); applyHistoryFilter(); });
         histGenreBar.addView(all);
         Button un = filterChip("未分類", "".equals(histCatFilter));
+        un.setTextSize(14);
         un.setOnClickListener(v -> { histCatFilter = ""; rebuildHistGenreBar(); applyHistoryFilter(); });
         histGenreBar.addView(un);
         for (String c : loadListCats()) {
             Button b = filterChip(c, c.equals(histCatFilter));
+            b.setTextSize(14);
             b.setOnClickListener(v -> { histCatFilter = c; rebuildHistGenreBar(); applyHistoryFilter(); });
             b.setOnLongClickListener(v -> { showListCatMenu(c); return true; });
             histGenreBar.addView(b);
         }
         Button add = filterChip("＋追加", false);
+        add.setTextSize(14);
         add.setOnClickListener(v -> showNewListCatDialog());
         histGenreBar.addView(add);
         if (histGenreScroll != null) histGenreScroll.post(() -> updateChipMarks(false));
