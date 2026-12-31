@@ -79,11 +79,18 @@ public class MainActivity extends Activity {
     /** v2.41: 読書一覧の再読み込み（reloadHistory）をまたいで保持するアンカー */
     private ListAnchor pendingHistAnchor;
     private TextView topStats;
+    private Button topLibBtn, topHistBtn; // v2.5: 件数をサブラベルに出すトップのボタン
     private Button topLastBtn;
     private File topLastFile;
     private android.widget.ProgressBar dlProgress;
     private volatile boolean dlCancel = false;
     private Button cancelBtn;
+    // ---- v2.5: ダウンロードキュー（1件ずつ順番に処理し、処理中も他の操作ができる） ----
+    private final java.util.ArrayDeque<Work> dlQueue = new java.util.ArrayDeque<>();
+    private Work dlCurrent = null; // 処理中の作品
+    private Work dlTarget = null;  // 「選択中」のダウンロード対象（showDownloadTarget で控える）
+    private TextView queueInfo = null; // ダウンロード欄のキュー状態表示
+    private int dlProgCur = 0, dlProgTotal = 0; // 処理中作品の話数プログレス
     private final List<Work> recWorks = new ArrayList<>();
     private TextView recInfo, recProfileView, aiProfileView, recStatus;
     private LinearLayout tagBox;
@@ -119,6 +126,8 @@ public class MainActivity extends Activity {
     private EditText histSearchInput;
     private Button histClearBtn;
     private Button findClearBtn; // v2.32: さがすのキーワード欄の一括消去ボタン
+    private TextView histHitChip; // v2.5: 「読書一覧にも N件 あります」チップ
+    private String lastSearchKw = ""; // v2.5: 直近の検索キーワード（チップの遷移用）
     private TextView histEmptyView, updCheckInfo;
     private Button updCheckBtn;
     private volatile boolean updChecking = false, updCancel = false;
@@ -457,12 +466,9 @@ public class MainActivity extends Activity {
             });
             side.addView(anPill);
             side.addView(starButton(w, this));
-            // ↓ボタンでダウンロード対象にする（登録はしない）
+            // v2.5: ↓ボタンでダウンロードキューへ追加する（登録はしない）
             Button dl = dlCircleButton();
-            dl.setOnClickListener(v -> {
-                if (searchList) selectSearchResult(items.indexOf(w));
-                else selectRecResult(w);
-            });
+            dl.setOnClickListener(v -> enqueueDownload(w));
             side.addView(dl);
             flags.addView(side);
             row.addView(flags);
@@ -753,13 +759,18 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private Button gridButton(String text, String sub) {
-        Button btn = new Button(this);
-        // v2.38: タイトル行だけ 24sp に拡大する（補足行は setTextSize(18) のまま）
+    /** v2.5: グリッドボタンの文字を組み直す（タイトル行だけ 24sp、補足行はボタン側の文字サイズ） */
+    private void setGridText(Button btn, String text, String sub) {
         android.text.SpannableString ss = new android.text.SpannableString(text + "\n" + sub);
         ss.setSpan(new android.text.style.AbsoluteSizeSpan(24, true), 0, text.length(),
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         btn.setText(ss);
+    }
+
+    private Button gridButton(String text, String sub) {
+        Button btn = new Button(this);
+        // v2.38: タイトル行だけ 24sp に拡大する（補足行は setTextSize(18) のまま）
+        setGridText(btn, text, sub);
         btn.setBackground(cardBg());
         btn.setTextColor(cText());
         btn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -816,6 +827,9 @@ public class MainActivity extends Activity {
         int hist = 0;
         try { hist = loadHistory().length(); } catch (Exception ignored) {}
         topStats.setText("本棚 " + books + "冊 ・ 読書一覧 " + hist + "件 ・ お気に入り " + fav + "件");
+        // v2.5: メニューボタンのサブラベルにも件数を出す（トップが表示されるたびに最新化される）
+        if (topLibBtn != null) setGridText(topLibBtn, "本棚", books + "冊");
+        if (topHistBtn != null) setGridText(topHistBtn, "読書一覧", hist + "件");
         topLastFile = latest;
         if (topLastBtn != null) {
             if (latest != null) {
@@ -869,6 +883,7 @@ public class MainActivity extends Activity {
         importBtn.setOnClickListener(v -> { setFindMode(false); showScreen(findScreen); });
         grow1.addView(importBtn);
         Button libraryBtn = gridButton("本棚", "保存済みEPUB");
+        topLibBtn = libraryBtn;
         libraryBtn.setOnClickListener(v -> showScreen(libraryScreen));
         grow1.addView(libraryBtn);
         // v2.39: カード行は重み伸縮をやめて固定高（104dp）にし、間延びを無くす
@@ -878,6 +893,7 @@ public class MainActivity extends Activity {
 
         LinearLayout grow2 = gridRow();
         Button histBtn = gridButton("読書一覧", "読んだ本と予定を管理");
+        topHistBtn = histBtn;
         histBtn.setOnClickListener(v -> showScreen(historyScreen));
         grow2.addView(histBtn);
         Button setBtn = gridButton("設定", "AI・データ管理");
@@ -940,10 +956,10 @@ public class MainActivity extends Activity {
         root.addView(helpText("「小説家になろう」と「カクヨム」の小説を全話ダウンロードして、縦書きのEPUBで保存します。保存した本はBOOX標準のリーダーで読めます。お気に入りや既読の記録から好みを学習して、新しい作品をおすすめする機能もあります。"));
 
         root.addView(section("小説を探して保存する"));
-        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果の行にある「↓」ボタンを押すと選ばれて、下の「②ダウンロード」に作品名が出ます\n4. 「ダウンロード」を押すと全話を取得してEPUBで保存します。話数が多いと時間がかかります。終わるまで画面を閉じないでください\n5. 保存が終わると「読む：○○」ボタンが押せるようになり、押すとリーダーで開きます。ダウンロードのあいだ、このボタンは押せません\n\n作品のURLが分かっているときは、「①URLから取り込む」に貼っても保存できます。"));
+        root.addView(helpText("1. トップの「さがす」を開きます\n2. キーワードを入れて「なろう検索」か「カクヨム検索」を押します\n3. 結果の行にある「↓」ボタンを押すと、ダウンロードのキューに入ります\n4. キューに入った作品は順番に全話を取得してEPUBで保存します。ダウンロード中も検索やおすすめの操作ができます。話数が多いと時間がかかります。終わるまでアプリを閉じないでください\n5. 保存が終わると「読む：○○」ボタンが押せるようになり、押すとリーダーで開きます\n\n作品のURLが分かっているときは、下の「②ダウンロード」にURLを貼って「ダウンロード」を押しても保存できます（キューに入ります）。\nキーワードが読書一覧にある作品にも重なるときは、検索結果の上に「読書一覧にも ○件 あります」と出ます。押すと読書一覧でそのキーワードの絞り込み表示になります。"));
 
         root.addView(section("結果一覧のボタン"));
-        root.addView(helpText("・タップ: 何も起きません\n・長押し: あらすじなどの書籍情報が出ます\n・★／☆: お気に入りの登録と解除（好みの学習に使います）\n・状態ピル: 状態（未読／予定／保留／読書中／既読／中断／対象外）を選ぶと、読書一覧に登録されます\n・既読ボタン: 既読として読書一覧に登録します（行は消えます）\n・アニメピル: アニメで見た作品に印を付けます（行はそのまま残ります）\n・除外ピル: 対象外として登録し、次から表示しません\n・↓: ダウンロードする作品として選びます\n・▲前へ／▼次へ: 一覧を1画面分ずつ送ります"));
+        root.addView(helpText("・タップ: 何も起きません\n・長押し: あらすじなどの書籍情報が出ます\n・★／☆: お気に入りの登録と解除（好みの学習に使います）\n・状態ピル: 状態（未読／予定／保留／読書中／既読／中断／対象外）を選ぶと、読書一覧に登録されます\n・既読ボタン: 既読として読書一覧に登録します（行は消えます）\n・アニメピル: アニメで見た作品に印を付けます（行はそのまま残ります）\n・除外ピル: 対象外として登録し、次から表示しません\n・↓: ダウンロードのキューに入れます（順番に保存されます）\n・▲前へ／▼次へ: 一覧を1画面分ずつ送ります"));
 
         root.addView(section("おすすめの使い方"));
         root.addView(helpText("「さがす」の「おすすめ」モードでは、お気に入り（強い学習）と既読（弱い学習）の作品から好みを読み取り、新しい作品を提案します。なろうとカクヨムの両方から、同じ基準で探します。\n・「おすすめを更新」で最新の候補を探します（Wi-Fiが必要です）\n・好みタグはタップで学習から外せます\n・★や状態を間違えて押したときは、「読書一覧」の画面で直せます"));
@@ -1172,6 +1188,23 @@ public class MainActivity extends Activity {
         root.addView(searchRow);
 
         root.addView(label("検索結果（長押しで書籍情報）"));
+        // v2.5: そのキーワードが読書一覧にもある場合にだけ出すチップ。
+        // タップで読書一覧へ移動し、キーワードで絞り込んで表示する
+        histHitChip = new TextView(this);
+        histHitChip.setTextSize(14);
+        histHitChip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        histHitChip.setTextColor(cText());
+        histHitChip.setGravity(android.view.Gravity.CENTER);
+        histHitChip.setSingleLine(true);
+        histHitChip.setClickable(true);
+        histHitChip.setBackground(pillOutline(cBorderStrong()));
+        histHitChip.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams hcp = new LinearLayout.LayoutParams(-2, dp(28));
+        hcp.topMargin = dp(2); hcp.bottomMargin = dp(4);
+        histHitChip.setLayoutParams(hcp);
+        histHitChip.setVisibility(View.GONE);
+        histHitChip.setOnClickListener(v -> jumpToHistoryResults());
+        root.addView(histHitChip);
         resultView = new ListView(this);
         resultAdapter = new WorkAdapter(resultWorks, true);
         resultView.setAdapter(resultAdapter);
@@ -1206,6 +1239,16 @@ public class MainActivity extends Activity {
         dl.setOnClickListener(v -> startDownload());
         root.addView(dl);
 
+        // v2.5: ダウンロードキューの状態表示（処理中: タイトル（n/全話）／待ち: N件）
+        queueInfo = new TextView(this);
+        queueInfo.setTextSize(15); queueInfo.setTextColor(cText());
+        queueInfo.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        queueInfo.setBackground(cardBg());
+        queueInfo.setPadding(dp(10), dp(8), dp(10), dp(8));
+        queueInfo.setLayoutParams(lp(6, 4));
+        queueInfo.setVisibility(View.GONE);
+        root.addView(queueInfo);
+
         cancelBtn = new Button(this);
         cancelBtn.setText("ダウンロード中止");
         styleOutlineBtn(cancelBtn);
@@ -1215,8 +1258,11 @@ public class MainActivity extends Activity {
         cancelBtn.setLayoutParams(lp(4, 4));
         cancelBtn.setVisibility(View.GONE);
         cancelBtn.setOnClickListener(v -> {
+            // v2.5: 中止はキュー全体に効く（処理中の1件を止め、待ちも空にする）
             dlCancel = true;
+            synchronized (dlQueue) { dlQueue.clear(); }
             cancelBtn.setEnabled(false);
+            updateQueueInfo();
             setStatus("中止しています…（いま取得中の話が終わると止まります）");
         });
         root.addView(cancelBtn);
@@ -1703,12 +1749,14 @@ public class MainActivity extends Activity {
     }
 
     private void setProgress(int cur, int total) {
+        dlProgCur = cur; dlProgTotal = total;
         runOnUiThread(() -> {
             if (dlProgress == null) return;
             dlProgress.setVisibility(View.VISIBLE);
             dlProgress.setMax(Math.max(total, 1));
             dlProgress.setProgress(cur);
         });
+        if (dlCurrent != null) updateQueueInfo();
     }
 
     private void hideProgress() {
@@ -1717,28 +1765,138 @@ public class MainActivity extends Activity {
 
     private void setStatus(String s) { runOnUiThread(() -> status.setText(s)); }
 
+    /** v2.5: 「ダウンロードしてEPUB保存」ボタン。対象が選ばれていればその作品を、
+        そうでなければ入力されたURLの作品を、ダウンロードキューへ追加する */
     private void startDownload() {
-        if (running) { Toast.makeText(this, "ダウンロード中です", Toast.LENGTH_SHORT).show(); return; }
         String url = urlInput.getText().toString().trim();
         if (url.isEmpty()) { Toast.makeText(this, "URLを入力してください", Toast.LENGTH_SHORT).show(); return; }
-        final int maxEp = 0; // 常に全話取得
-        running = true;
-        dlCancel = false;
+        if (dlTarget != null && url.equals(dlTarget.url)) { enqueueDownload(dlTarget); return; }
+        Work w = new Work();
+        w.url = url;
+        w.key = workKey(url);
+        enqueueDownload(w);
+    }
+
+    private String dlKeyOf(Work w) {
+        return w.key != null && !w.key.isEmpty() ? w.key : workKey(w.url);
+    }
+
+    private String dlLabel(Work w) {
+        return w.title != null && !w.title.isEmpty() ? w.title : w.url;
+    }
+
+    /** v2.5: 作品をダウンロードキューへ追加する。すでに処理中・待ちの作品は追加せず知らせる */
+    private void enqueueDownload(Work w) {
+        if (w == null || w.url == null || w.url.isEmpty()) {
+            Toast.makeText(this, "URLがありません", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String key = dlKeyOf(w);
+        synchronized (dlQueue) {
+            if (dlCurrent != null && key.equals(dlKeyOf(dlCurrent))) {
+                Toast.makeText(this, "すでにダウンロード中です: " + dlLabel(w), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            for (Work q : dlQueue) {
+                if (key.equals(dlKeyOf(q))) {
+                    Toast.makeText(this, "すでにキューに入っています: " + dlLabel(w), Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            }
+            dlQueue.add(w);
+        }
+        Toast.makeText(this, "キューに追加しました: " + dlLabel(w), Toast.LENGTH_SHORT).show();
+        updateQueueInfo();
+        startQueueIfNeeded();
+    }
+
+    /** v2.5: キューの状態表示（処理中: タイトル（n/全話）／待ち: N件）を更新する */
+    private void updateQueueInfo() {
         runOnUiThread(() -> {
-            if (cancelBtn != null) { cancelBtn.setVisibility(View.VISIBLE); cancelBtn.setEnabled(true); }
-            // 新しいダウンロードを始めたら「読む」ボタンは非アクティブに戻す（完了時に新しい本で有効化される）
-            if (readBtn != null) { readBtn.setEnabled(false); readBtn.setAlpha(0.35f); }
-            scrollFindToBottom();
+            if (queueInfo == null) return;
+            int waiting;
+            synchronized (dlQueue) { waiting = dlQueue.size(); }
+            if (dlCurrent == null && waiting == 0) {
+                queueInfo.setVisibility(View.GONE);
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            if (dlCurrent != null) {
+                sb.append("処理中: ").append(dlLabel(dlCurrent));
+                if (dlProgTotal > 0)
+                    sb.append("（").append(dlProgCur).append("/").append(dlProgTotal).append("話）");
+            }
+            if (waiting > 0) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append("待ち: ").append(waiting).append("件");
+            }
+            queueInfo.setText(sb.toString());
+            queueInfo.setVisibility(View.VISIBLE);
         });
-        // ダウンロード中は画面を消さず、BOOXのフリーズ対象になりにくくする
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void acquireWakeLock() {
         try {
+            if (wakeLock != null && wakeLock.isHeld()) return;
             android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
             wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "NovelReader:download");
             wakeLock.acquire(60 * 60 * 1000L);
         } catch (Exception ignored) {}
+    }
+
+    /** v2.5: キュー処理スレッドを起動する（すでに動いていれば何もしない）。
+        WakeLock と画面ONはキューの処理が続く間だけ保持し、空になったら解放する。
+        アプリを閉じたらキューは止まる（常駐はしない） */
+    private void startQueueIfNeeded() {
+        synchronized (dlQueue) {
+            if (running) return;
+            running = true;
+        }
+        dlCancel = false;
+        runOnUiThread(() -> {
+            if (cancelBtn != null) { cancelBtn.setVisibility(View.VISIBLE); cancelBtn.setEnabled(true); }
+            // ダウンロードを始めたら「読む」ボタンは非アクティブに戻す（完了した作品ごとに新しい本で有効化される）
+            if (readBtn != null) { readBtn.setEnabled(false); readBtn.setAlpha(0.35f); }
+        });
+        // ダウンロード中は画面を消さず、BOOXのフリーズ対象になりにくくする
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        acquireWakeLock();
         new Thread(() -> {
             try {
+                while (true) {
+                    if (dlCancel) break;
+                    Work w;
+                    synchronized (dlQueue) { w = dlQueue.poll(); }
+                    if (w == null) break;
+                    dlCurrent = w;
+                    dlProgCur = 0; dlProgTotal = 0;
+                    updateQueueInfo();
+                    acquireWakeLock(); // 長いキューで制限時間が切れていたら取り直す
+                    downloadOne(w.url);
+                    dlCurrent = null;
+                    updateQueueInfo();
+                }
+            } finally {
+                dlCurrent = null;
+                synchronized (dlQueue) { dlQueue.clear(); }
+                hideProgress();
+                runOnUiThread(() -> { if (cancelBtn != null) cancelBtn.setVisibility(View.GONE); });
+                running = false;
+                runOnUiThread(() -> getWindow().clearFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+                try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); }
+                catch (Exception ignored) {}
+                updateQueueInfo();
+            }
+        }).start();
+    }
+
+    /** v2.5: 1作品分のダウンロード本体（従来の startDownload の中身）。
+        取得・EPUB作成・保存・検証・履歴登録・新着バッジ消去までを行い、
+        完了したら「読む」ボタンの対象をこの作品に更新する */
+    private void downloadOne(String url) {
+        final int maxEp = 0; // 常に全話取得
+        try {
                 Novel novel = downloadNovel(url, maxEp);
                 // NeoReaderが同じパスのEPUBをキャッシュするため、保存ごとに新しいファイル名にする
                 String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.JAPAN)
@@ -1789,7 +1947,6 @@ public class MainActivity extends Activity {
                     + "\n「ダウンロードした本を読む」か本棚から開けます");
                 runOnUiThread(() -> {
                     refreshList();
-                    scrollFindToBottom();
                     readBtn.setEnabled(true);
                     readBtn.setAlpha(1f);
                     readBtn.setText("読む：" + novel.title);
@@ -1800,19 +1957,11 @@ public class MainActivity extends Activity {
                 setStatus("失敗: " + e.getMessage());
             } finally {
                 hideProgress();
-                scrollFindToBottom();
-                runOnUiThread(() -> { if (cancelBtn != null) cancelBtn.setVisibility(View.GONE); });
-                running = false;
-                runOnUiThread(() -> getWindow().clearFlags(
-                    android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
-                try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); }
-                catch (Exception ignored) {}
                 if (tmpDir != null) {
                     File[] fs = tmpDir.listFiles();
                     if (fs != null) for (File f : fs) f.delete();
                 }
             }
-        }).start();
     }
 
     private void selectSearchResult(int pos) {
@@ -1830,6 +1979,7 @@ public class MainActivity extends Activity {
 
     private void showDownloadTarget(Work w) {
         if (targetInfo == null) return;
+        dlTarget = w;
         StringBuilder t = new StringBuilder("選択中: ").append(w.title);
         StringBuilder a = new StringBuilder();
         if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
@@ -2074,6 +2224,8 @@ public class MainActivity extends Activity {
     private void startSearch(boolean narou) {
         String kw = searchInput.getText().toString().trim();
         if (kw.isEmpty()) { Toast.makeText(this, "キーワードを入力してください", Toast.LENGTH_SHORT).show(); return; }
+        lastSearchKw = kw;
+        if (histHitChip != null) histHitChip.setVisibility(View.GONE);
         setStatus((narou ? "なろう" : "カクヨム") + "で検索中…");
         new Thread(() -> {
             try {
@@ -2089,6 +2241,7 @@ public class MainActivity extends Activity {
                 }
                 final int sk = skipped;
                 final int ngSk = ngSkipped;
+                final int hits = countHistoryHits(kw);
                 java.util.Set<String> fk = favKeys();
                 for (Work w : filtered) w.fav = fk.contains(w.key);
                 runOnUiThread(() -> {
@@ -2096,6 +2249,12 @@ public class MainActivity extends Activity {
                     selectedResult = -1;
                     resultAdapter.notifyDataSetChanged();
                     snapListHeight(resultView, 4);
+                    if (histHitChip != null) {
+                        if (hits > 0) {
+                            histHitChip.setText("読書一覧にも " + hits + "件 あります");
+                            histHitChip.setVisibility(View.VISIBLE);
+                        } else histHitChip.setVisibility(View.GONE);
+                    }
                     setStatus(filtered.isEmpty() ? "見つかりませんでした（読書一覧にある作品は除いています）" :
                         filtered.size() + "件見つかりました" + (sk > 0 ? "（読書一覧にある" + sk + "件を除きました）" : "")
                         + (ngSk > 0 ? "（除外カテゴリの" + ngSk + "件を除きました）" : "")
@@ -2105,6 +2264,40 @@ public class MainActivity extends Activity {
                 setStatus("検索失敗: " + e.getMessage());
             }
         }).start();
+    }
+
+    /** v2.5: キーワードが読書一覧（履歴データ）のタイトル・作者に部分一致する件数。
+        判定は読書一覧の検索（histFilterMatch のクエリ部分）と同じ contains 規則 */
+    private int countHistoryHits(String kw) {
+        if (kw == null || kw.isEmpty()) return 0;
+        int n = 0;
+        try {
+            org.json.JSONArray h = loadHistory();
+            for (int i = 0; i < h.length(); i++) {
+                org.json.JSONObject o = h.getJSONObject(i);
+                if (o.optString("title").contains(kw) || o.optString("author").contains(kw)) n++;
+            }
+        } catch (Exception ignored) {}
+        return n;
+    }
+
+    /** v2.5: チップのタップ先。状態・カテゴリのフィルタを「すべて」に戻し、
+        読書一覧の検索欄にキーワードを入れた状態で読書一覧タブを開く */
+    private void jumpToHistoryResults() {
+        String kw = lastSearchKw;
+        if (kw == null || kw.isEmpty()) return;
+        histStatusFilter = -1;
+        histCatFilter = null;
+        rebuildHistFavBar();
+        rebuildHistGenreBar();
+        if (histSearchInput != null) {
+            // テキスト変更のウォッチャーが histQuery の更新と絞り込みを行う
+            histSearchInput.setText(kw);
+        } else {
+            histQuery = kw;
+            applyHistoryFilter();
+        }
+        showScreen(historyScreen);
     }
 
     /** なろう公式APIで検索。戻り値: Work のリスト（タグ・あらすじ付き）
