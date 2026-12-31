@@ -357,6 +357,33 @@ public class MainActivity extends Activity {
         return sp;
     }
 
+    /** v2.52: さがすの枠内リスト（検索結果・おすすめ）専用。指のスワイプでは
+        一覧も画面全体もスクロールさせず、移動はページ送りボタンだけにする。
+        dispatchTouchEvent で DOWN の時点で親へ横取り禁止を伝播させ（祖先の
+        ScrollView まで効く）、MOVE は消費する。行内のボタン・ピルがタッチの
+        受け手でもイベントは必ずこのメソッドを経由するので、どちらの経路でも
+        止まる。DOWN/UP は通常配送するので、タップと長押しは従来どおり効く */
+    static class NoScrollListView extends ListView {
+        NoScrollListView(android.content.Context ctx) { super(ctx); }
+        @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+            int a = ev.getAction();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                if (getParent() != null)
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                return super.dispatchTouchEvent(ev);
+            }
+            if (a == android.view.MotionEvent.ACTION_MOVE) {
+                return true; // 消費する: 一覧自体も画面全体もスクロールしない
+            }
+            if (a == android.view.MotionEvent.ACTION_UP
+                    || a == android.view.MotionEvent.ACTION_CANCEL) {
+                if (getParent() != null)
+                    getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+    }
+
     static class Work {
         String title = "", author = "", site = "", url = "", key = "";
         String tags = "", genre = "", story = "";
@@ -1211,12 +1238,11 @@ public class MainActivity extends Activity {
         histHitChip.setVisibility(View.GONE);
         histHitChip.setOnClickListener(v -> jumpToHistoryResults());
         root.addView(histHitChip);
-        resultView = new ListView(this);
+        resultView = new NoScrollListView(this); // v2.52: 指スクロール禁止（移動はページ送りだけ）
         resultAdapter = new WorkAdapter(resultWorks, true);
         resultView.setAdapter(resultAdapter);
         styleList(resultView);
         framedScroll(resultView);
-        lockListScroll(resultView); // v2.51: 指スクロール禁止（移動はページ送りだけ）
         root.addView(resultView, new LinearLayout.LayoutParams(-1, dp(360)));
         root.addView(pageButtons(resultView));
 
@@ -3300,14 +3326,6 @@ public class MainActivity extends Activity {
         lv.setScrollbarFadingEnabled(false);
     }
 
-    /** v2.51: さがすの枠内リスト（検索結果・おすすめ）専用。指のスワイプでは
-        スクロールさせず、移動はページ送りボタンだけにする。ACTION_MOVE だけを
-        消費するので、行内のピルやボタンのタップ・長押しは従来どおり効く */
-    private void lockListScroll(android.widget.ListView lv) {
-        lv.setOnTouchListener((v, e) ->
-            e.getAction() == android.view.MotionEvent.ACTION_MOVE);
-    }
-
     /** 枠内リスト用のページ送りボタン（▲前へ／▼次へ）。電子ペーパー向けに即時ジャンプする。
         v2.33: ボタンの間に「現在ページ / 総ページ数」を表示する（0件のときは出さない） */
     private LinearLayout pageButtons(final android.widget.ListView lv) {
@@ -3597,13 +3615,12 @@ public class MainActivity extends Activity {
         recStatus.setTextSize(14); recStatus.setTextColor(cText());
         root.addView(recStatus);
 
-        ListView lv = new ListView(this);
+        ListView lv = new NoScrollListView(this); // v2.52: 指スクロール禁止（移動はページ送りだけ）
         recListView = lv;
         recAdapter = new WorkAdapter(recWorks, false);
         lv.setAdapter(recAdapter);
         styleList(lv);
         framedScroll(lv);
-        lockListScroll(lv); // v2.51: 指スクロール禁止（移動はページ送りだけ）
         // v2.51: おすすめの並び替え（おすすめ順／人気順）
         LinearLayout recSortRow = new LinearLayout(this);
         recSortRow.setOrientation(LinearLayout.HORIZONTAL);
