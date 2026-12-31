@@ -91,7 +91,6 @@ public class MainActivity extends Activity {
     private final java.util.ArrayDeque<Work> dlQueue = new java.util.ArrayDeque<>();
     private Work dlCurrent = null; // 処理中の作品
     private Work dlTarget = null;  // 「選択中」のダウンロード対象（showDownloadTarget で控える）
-    private TextView queueInfo = null; // ダウンロード欄のキュー状態表示
     private LinearLayout queueListBox = null; // v2.51: キューの中身の一覧
     private TextView queueCurrentRow = null;   // v2.51: 一覧の「処理中」行（プログレス表示用）
     private int dlProgCur = 0, dlProgTotal = 0; // 処理中作品の話数プログレス
@@ -1272,17 +1271,8 @@ public class MainActivity extends Activity {
         dl.setOnClickListener(v -> startDownload());
         root.addView(dl);
 
-        // v2.5: ダウンロードキューの状態表示（処理中: タイトル（n/全話）／待ち: N件）
-        queueInfo = new TextView(this);
-        queueInfo.setTextSize(15); queueInfo.setTextColor(cText());
-        queueInfo.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        queueInfo.setBackground(cardBg());
-        queueInfo.setPadding(dp(10), dp(8), dp(10), dp(8));
-        queueInfo.setLayoutParams(lp(6, 4));
-        queueInfo.setVisibility(View.GONE);
-        root.addView(queueInfo);
-
         // v2.51: キューの中身の一覧（処理中＋待ちを順番に表示。待ちは1件ずつ取り消せる）
+        // v2.53: v2.5 の状態表示（queueInfo）は一覧と二重表示になるため廃止し、一覧だけにした
         queueListBox = new LinearLayout(this);
         queueListBox.setOrientation(LinearLayout.VERTICAL);
         queueListBox.setBackground(cardBg());
@@ -1861,29 +1851,14 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    /** v2.51: キューの文字表示（状態表示と、一覧の処理中行）だけを更新する。UIスレッドで呼ぶこと */
+    /** v2.53: 一覧の処理中行の文字（話数プログレス）だけを更新する。UIスレッドで呼ぶこと。
+        v2.51 までは状態表示（queueInfo）もここで更新していたが、一覧と二重表示になるため廃止した */
     private void refreshQueueTexts() {
-        if (queueInfo == null) return;
-        int waiting;
-        synchronized (dlQueue) { waiting = dlQueue.size(); }
-        if (dlCurrent == null && waiting == 0) {
-            queueInfo.setVisibility(View.GONE);
-        } else {
-            StringBuilder sb = new StringBuilder();
-            if (dlCurrent != null) sb.append(queueCurrentText());
-            if (waiting > 0) {
-                if (sb.length() > 0) sb.append("\n");
-                sb.append("待ち: ").append(waiting).append("件");
-            }
-            queueInfo.setText(sb.toString());
-            queueInfo.setVisibility(View.VISIBLE);
-        }
         if (queueCurrentRow != null && dlCurrent != null)
             queueCurrentRow.setText(queueCurrentText());
     }
 
-    /** v2.5: キューの状態表示（処理中: タイトル（n/全話）／待ち: N件）を更新する
-        v2.51: キューの中身の一覧も合わせて作り直す */
+    /** キューの表示を更新する（一覧を作り直し、処理中行の文字も合わせる） */
     private void updateQueueInfo() {
         runOnUiThread(() -> {
             refreshQueueTexts();
