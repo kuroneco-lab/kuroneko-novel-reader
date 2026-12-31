@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
     private int histSort = 0; // 0=登録順 1=タイトル順 2=最近変更順
     private EditText histSearchInput;
     private Button histClearBtn;
+    private Button findClearBtn; // v2.32: さがすのキーワード欄の一括消去ボタン
     private TextView histEmptyView, updCheckInfo;
     private Button updCheckBtn;
     private volatile boolean updChecking = false, updCancel = false;
@@ -937,35 +938,39 @@ public class MainActivity extends Activity {
             public Object getItem(int p) { return bookLabels.get(p); }
             public long getItemId(int p) { return p; }
             public View getView(int pos, View convert, android.view.ViewGroup parent) {
+                // v2.32: 読書一覧・さがすと同じ形（タイトルは行幅いっぱい、ボタン類は行の下端にそろえる）
                 LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setOrientation(LinearLayout.VERTICAL);
                 row.setBackgroundColor(cCard());
-                row.setPadding(dp(6), dp(4), dp(6), dp(4));
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                // 行の高さをそろえる（タイトル最大2行＋属性最大2行）
+                row.setPadding(dp(10), dp(8), dp(12), dp(8));
                 String lbl = bookLabels.get(pos);
                 int nl = lbl.indexOf('\n');
                 String ttl = nl >= 0 ? lbl.substring(0, nl) : lbl;
                 String atr = nl >= 0 ? lbl.substring(nl + 1) : "";
-                LinearLayout col = new LinearLayout(MainActivity.this);
-                col.setOrientation(LinearLayout.VERTICAL);
-                col.setPadding(dp(6), dp(6), dp(6), dp(6));
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(ttl);
                 tv.setTextColor(cText()); tv.setTextSize(16);
                 tv.setMinLines(2); tv.setMaxLines(2);
                 tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                col.addView(tv);
+                row.addView(tv);
                 TextView av = new TextView(MainActivity.this);
                 av.setText(atr);
                 av.setTextColor(cText()); av.setTextSize(14);
                 av.setMinLines(2); av.setMaxLines(2);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                col.addView(av);
-                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+                row.addView(av);
                 if (pos < books.size()) {
                     final File f = books.get(pos);
                     final boolean fav = "お気に入り".equals(categoryOf(f));
+                    // v2.32: 下端のボタン行（★と📖を右下にそろえる）
+                    LinearLayout bottom = new LinearLayout(MainActivity.this);
+                    bottom.setOrientation(LinearLayout.HORIZONTAL);
+                    bottom.setGravity(android.view.Gravity.BOTTOM);
+                    LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-1, -2);
+                    blp2.topMargin = dp(4);
+                    bottom.setLayoutParams(blp2);
+                    View bSpacer = new View(MainActivity.this);
+                    bottom.addView(bSpacer, new LinearLayout.LayoutParams(0, 1, 1));
                     Button star = new Button(MainActivity.this);
                     star.setText(fav ? "★" : "☆");
                     star.setTextSize(28); star.setTextColor(cStar());
@@ -993,7 +998,7 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this, fav ? "お気に入りを外しました" : "★お気に入りにしました", Toast.LENGTH_SHORT).show();
                         refreshList();
                     });
-                    row.addView(star);
+                    bottom.addView(star);
                     Button read = new Button(MainActivity.this);
                     read.setText("📖");
                     read.setTextSize(24); read.setTextColor(cText());
@@ -1001,7 +1006,8 @@ public class MainActivity extends Activity {
                     read.setMinWidth(dp(56)); read.setMinHeight(dp(56));
                     read.setPadding(0, 0, 0, 0);
                     read.setOnClickListener(v -> openBook(f));
-                    row.addView(read);
+                    bottom.addView(read);
+                    row.addView(bottom);
                     // 長押しは行そのものに付ける（ListView側の長押しはボタン入りの行で拾われないため、他の一覧と同じ方式に統一）
                     android.view.View.OnLongClickListener info = v -> { showWorkInfo(metaWork(f)); return true; };
                     row.setOnLongClickListener(info);
@@ -1029,7 +1035,37 @@ public class MainActivity extends Activity {
         searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchInput.setHint("例：無能探索者");
         styleInput(searchInput);
-        root.addView(searchInput);
+        // v2.32: 読書一覧と同じ一括消去ボタン（文字があるときだけ右端に「✕」。URL入力欄には付けない）
+        searchInput.setPadding(searchInput.getPaddingLeft(), searchInput.getPaddingTop(),
+            dp(44), searchInput.getPaddingBottom());
+        searchInput.setLayoutParams(new android.widget.FrameLayout.LayoutParams(-1, -2));
+        searchInput.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
+            public void onTextChanged(CharSequence cs, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable e) {
+                if (findClearBtn != null) findClearBtn.setVisibility(e.length() > 0 ? View.VISIBLE : View.GONE);
+            }
+        });
+        android.widget.FrameLayout kwWrap = new android.widget.FrameLayout(this);
+        kwWrap.setLayoutParams(lp(0, 4));
+        kwWrap.addView(searchInput);
+        findClearBtn = new Button(this);
+        findClearBtn.setText("✕");
+        findClearBtn.setTextSize(13);
+        findClearBtn.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        findClearBtn.setAllCaps(false);
+        findClearBtn.setBackground(pillBg(cPrimary()));
+        findClearBtn.setTextColor(0xFFFFFFFF);
+        findClearBtn.setMinWidth(0); findClearBtn.setMinHeight(0);
+        findClearBtn.setPadding(0, 0, 0, 0);
+        android.widget.FrameLayout.LayoutParams fclp = new android.widget.FrameLayout.LayoutParams(dp(28), dp(28));
+        fclp.gravity = android.view.Gravity.RIGHT | android.view.Gravity.CENTER_VERTICAL;
+        fclp.rightMargin = dp(8);
+        findClearBtn.setLayoutParams(fclp);
+        findClearBtn.setVisibility(View.GONE);
+        findClearBtn.setOnClickListener(v -> searchInput.setText(""));
+        kwWrap.addView(findClearBtn);
+        root.addView(kwWrap);
 
         LinearLayout searchRow = new LinearLayout(this);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3741,7 +3777,8 @@ public class MainActivity extends Activity {
 
     // ================= v4.1 履歴タブ・設定タブ =================
 
-    /** 小さなピル型トグル（フラグ行用。ON=プライマリ塗り／OFF=枠のみ）。v2.3で一回り小さくした */
+    /** 小さなピル型トグル（フラグ行用。ON=プライマリ塗り／OFF=枠のみ）。v2.3で一回り小さくし、
+        v2.32で高さを下げた（上下パディング約半分・最小高 dp(36)→dp(28)。全画面共通） */
     private Button flagPill(String text, boolean on) {
         Button b = new Button(this);
         b.setText(text);
@@ -3750,8 +3787,8 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
         else { b.setBackground(pillOutline(cBorderBtn())); b.setTextColor(cText()); }
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(36));
-        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(28));
+        b.setPadding(dp(10), dp(1), dp(10), dp(1));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
@@ -3787,8 +3824,8 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         if (on) { b.setBackground(pillBg(cPrimary())); b.setTextColor(0xFFFFFFFF); }
         else { b.setBackground(roundBg(cCard(), cBorderBtn(), 1, 999)); b.setTextColor(cSub()); }
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(36));
-        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(28));
+        b.setPadding(dp(10), dp(1), dp(10), dp(1));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(2);
         b.setLayoutParams(p);
@@ -3804,8 +3841,8 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setBackground(roundBg(cCard(), cBorderStrong(), 2, 4));
         b.setTextColor(cText());
-        b.setMinWidth(dp(0)); b.setMinHeight(dp(36));
-        b.setPadding(dp(10), dp(2), dp(10), dp(2));
+        b.setMinWidth(dp(0)); b.setMinHeight(dp(28));
+        b.setPadding(dp(10), dp(1), dp(10), dp(1));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
         b.setLayoutParams(p);
@@ -4120,15 +4157,11 @@ public class MainActivity extends Activity {
             public View getView(int pos, View convert, android.view.ViewGroup parent) {
                 Work w = historyWorks.get(pos);
                 w.fav = historyFavs.get(pos);
+                // v2.32: さがす行と同じ形（タイトルは行幅いっぱい、ボタン類は行の下端にそろえる）
                 LinearLayout row = new LinearLayout(MainActivity.this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setOrientation(LinearLayout.VERTICAL);
                 row.setBackgroundColor(cCard());
-                row.setPadding(dp(6), dp(4), dp(6), dp(4));
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                // 行の高さをそろえる（タイトル最大2行＋作者1行）
-                LinearLayout col = new LinearLayout(MainActivity.this);
-                col.setOrientation(LinearLayout.VERTICAL);
-                col.setPadding(dp(6), dp(6), dp(6), dp(6));
+                row.setPadding(dp(10), dp(8), dp(12), dp(8));
                 TextView tv = new TextView(MainActivity.this);
                 tv.setText(w.title);
                 tv.setTextColor(cText()); tv.setTextSize(16);
@@ -4153,7 +4186,7 @@ public class MainActivity extends Activity {
                     bdg.setLayoutParams(blp);
                     titleRow.addView(bdg);
                 }
-                col.addView(titleRow);
+                row.addView(titleRow);
                 TextView av = new TextView(MainActivity.this);
                 StringBuilder a = new StringBuilder();
                 if (!w.author.isEmpty()) a.append(w.author).append(" ・ ");
@@ -4171,11 +4204,19 @@ public class MainActivity extends Activity {
                 av.setTextColor(cText()); av.setTextSize(16);
                 av.setSingleLine(true);
                 av.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                col.addView(av);
-                // v2.2: フラグ行（状態ピル／アニメピル／カテゴリ名）
+                row.addView(av);
+                // カテゴリ行（表示内容は従来どおりカテゴリ名のみ）
+                TextView catTv = new TextView(MainActivity.this);
+                catTv.setText(w.cat.isEmpty() ? "未分類" : w.cat);
+                catTv.setTextSize(14); catTv.setTextColor(cSub());
+                LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(-1, -2);
+                catLp.topMargin = dp(2);
+                catTv.setLayoutParams(catLp);
+                row.addView(catTv);
+                // v2.32: 下端のボタン行（左=状態ピル、右=アニメ／★／📖・⬇。さがす行と同じ下寄せ）
                 LinearLayout flags = new LinearLayout(MainActivity.this);
                 flags.setOrientation(LinearLayout.HORIZONTAL);
-                flags.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                flags.setGravity(android.view.Gravity.BOTTOM);
                 LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
                 flp.topMargin = dp(4);
                 flags.setLayoutParams(flp);
@@ -4183,18 +4224,17 @@ public class MainActivity extends Activity {
                 stPill.setTextSize(13);
                 stPill.setOnClickListener(v -> showStatusChooser(w, () -> refreshHistRow(w)));
                 flags.addView(stPill);
-                TextView catTv = new TextView(MainActivity.this);
-                catTv.setText(w.cat.isEmpty() ? "未分類" : w.cat);
-                catTv.setTextSize(14); catTv.setTextColor(cSub());
-                catTv.setPadding(dp(8), 0, 0, 0);
-                flags.addView(catTv);
-                col.addView(flags);
-                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-                // v2.3: アニメピルは★の左隣に置く（トグル系を右側にまとめる）
+                // 右側グループを右端へ押し出すためのスペーサー
+                View spacer = new View(MainActivity.this);
+                flags.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+                LinearLayout side = new LinearLayout(MainActivity.this);
+                side.setOrientation(LinearLayout.HORIZONTAL);
+                side.setGravity(android.view.Gravity.BOTTOM);
+                // アニメピルは★の左隣（トグル系を右側にまとめる）
                 Button anPill = animePill(w.anime);
                 anPill.setTextSize(13);
                 anPill.setOnClickListener(v -> { setHistoryAnime(w, !w.anime); refreshHistRow(w); });
-                row.addView(anPill);
+                side.addView(anPill);
                 Button star = new Button(MainActivity.this);
                 star.setText(w.fav ? "★" : "☆");
                 star.setTextSize(29); star.setTextColor(cStar());
@@ -4214,7 +4254,7 @@ public class MainActivity extends Activity {
                     w.upd = System.currentTimeMillis();
                     refreshHistRow(w);
                 });
-                row.addView(star);
+                side.addView(star);
                 Button icon = new Button(MainActivity.this);
                 icon.setText(w.inLib ? "📖" : "⬇");
                 icon.setTextSize(25); icon.setTextColor(cText());
@@ -4230,7 +4270,9 @@ public class MainActivity extends Activity {
                         scrollToDownload();
                     }
                 });
-                row.addView(icon);
+                side.addView(icon);
+                flags.addView(side);
+                row.addView(flags);
                 row.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
                 tv.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
                 av.setOnLongClickListener(v -> { showWorkInfo(w); return true; });
@@ -4587,8 +4629,8 @@ public class MainActivity extends Activity {
         b.setTextSize(13);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        b.setMinHeight(dp(40));
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setMinHeight(dp(32));
+        b.setPadding(dp(10), dp(2), dp(10), dp(2));
         styleToggleBtn(b, sel);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.rightMargin = dp(6);
